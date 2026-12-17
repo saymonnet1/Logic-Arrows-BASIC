@@ -1,27 +1,23 @@
 .bank 4
+; Строка состояния: OK F=<свободная память>.
 print_status:
-  ldi a, status_str
-ps_loop:
+  ldi a, status_prefix
+pss_loop:
   ld d, a
   test d
-  jz ps_done
+  jz pss_done
   st d, 0x3C
   inc a
-  jmp ps_loop
-ps_done:
+  jmp pss_loop
+pss_done:
+  ld a, free_bytes
+  st a, expr_acc
+  ld a, free_bytes+1
+  st a, expr_acc+1
+  ldi a, 32
+  ldi b, print_uint_term
+  ldi c, pss_ret
+  jmp do_call
+pss_ret:
   jmp do_return
-
-print_hello:
-  ldi a, hello_str
-ph_loop:
-  ld d, a
-  test d
-  jz ph_done
-  st d, 0x3C
-  inc a
-  jmp ph_loop
-ph_done:
-  jmp do_return
-
-status_str db 79,75,32,70,61,49,54,50,53,54,0
-hello_str db 72,69,76,76,79,0
+status_prefix db 79,75,32,70,61,0

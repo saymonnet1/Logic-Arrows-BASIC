@@ -2,7 +2,7 @@
 main:
   ldi a, 1
   st a, 0x3F
-  ldi a, 1
+  ldi a, 0x05
   st a, 0x3E
   ldi a, 128
   st a, call_sp
@@ -10,6 +10,18 @@ main:
   st a, line_len
   st a, cursor_pos
   st a, view_start
+  st a, error
+  st a, running
+  ldi a, 16
+  ldi b, program_clear
+  ldi c, main_cleared
+  jmp do_call
+main_cleared:
+  ldi a, 14
+  ldi b, show_line
+  ldi c, main_indicator
+  jmp do_call
+main_indicator:
   ldi a, 2
   ldi b, draw_screen
   ldi c, main_drawn

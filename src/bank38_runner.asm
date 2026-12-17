@@ -1,0 +1,29 @@
+.bank 38
+; Выполнить программу с первой строки до END, ошибки или конца.
+run_program:
+  clr a
+  st a, error
+  st a, line_no
+  st a, line_no+1
+  ldi a, 1
+  st a, running
+rp_loop:
+  ldi a, 47
+  ldi b, run_one_line
+  ldi c, rp_after_line
+  jmp do_call
+rp_after_line:
+  ld a, line_bank
+  test a
+  jz rp_done
+  ld a, error
+  test a
+  jnz rp_done
+  ld a, running
+  test a
+  jz rp_done
+  jmp rp_loop
+rp_done:
+  clr a
+  st a, running
+  jmp do_return

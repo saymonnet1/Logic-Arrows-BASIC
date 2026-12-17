@@ -4,10 +4,11 @@
 
 .set_terminal_h 4
 
-; Общая память: стартовый переход, вызовы между банками и состояние
-; строки ввода. Область BASIC-программ: банки 128..254, стек вызовов — 255.
+; Общая память: запуск, вызовы между банками, состояние строки ввода.
+; Область BASIC-программ: банки 128..254, стек вызовов — 255.
+; Банк 9 — вывод, банк 10 — переменные, банк 11 — стек выражений.
 STACK_BANK equ 255
-LINE_MAX equ 64
+LINE_MAX equ 48
 VIEW_W equ 11
 jmp main
 
@@ -39,23 +40,53 @@ do_return:
   st b, 0x3F
   jmp c
 
+; Состояние редактора строки.
 line_len db 0
 cursor_pos db 0
 view_start db 0
 key_char db 0
 call_sp db 128
 call_tmp db 0
-; Адреса 3A..3F — порты ввода-вывода процессора. Буфер строки должен
-; находиться выше них, иначе чтение и запись буфера попадут в клавиатуру,
-; терминал или регистр банка. Заполнитель сдвигает line_buf на адрес 0x40.
-portpad db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
-line_buf db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+
+; Состояние интерпретатора.
+line_no db 0,0
+line_bank db 0
+free_bytes db 0,0
+expr_acc db 0,0
+expr_tmp db 0,0
+parse_pos db 0
+op_char db 0
+error db 0
+running db 0
+
+; Адреса 3A..3F — порты ввода-вывода; под данные их использовать нельзя.
+portpad db 0,0,0,0,0,0
+
+; Буфер текущей строки (максимум 48 символов).
+line_buf db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+
+; Аргументы и заглушки для доступа к банкам 128..254.
+; bank_addr — адрес/индекс, bank_val — значение/символ.
+; Эти же переменные используются как аргументы вспомогательных процедур;
+; одновременно с доступом к банкам они не заняты.
+bank_addr db 0
+bank_val db 0
+bank_read_stub:
+  ld d, bank_addr
+  ld a, d
+  st a, bank_val
+  jmp do_return
+bank_write_stub:
+  ld d, bank_addr
+  ld a, bank_val
+  st a, d
+  jmp do_return
 
 .bank 1
 main:
   ldi a, 1
   st a, 0x3F
-  ldi a, 1
+  ldi a, 0x05
   st a, 0x3E
   ldi a, 128
   st a, call_sp
@@ -63,6 +94,18 @@ main:
   st a, line_len
   st a, cursor_pos
   st a, view_start
+  st a, error
+  st a, running
+  ldi a, 16
+  ldi b, program_clear
+  ldi c, main_cleared
+  jmp do_call
+main_cleared:
+  ldi a, 14
+  ldi b, show_line
+  ldi c, main_indicator
+  jmp do_call
+main_indicator:
   ldi a, 2
   ldi b, draw_screen
   ldi c, main_drawn
@@ -91,15 +134,11 @@ draw_screen:
 ds_status:
   ldi a, 0x0A
   st a, 0x3C
-  ldi a, 4
-  ldi b, print_hello
-  ldi c, ds_hello
+  ldi a, 12
+  ldi b, draw_output
+  ldi c, ds_output
   jmp do_call
-ds_hello:
-  ldi a, 0x0A
-  st a, 0x3C
-  ldi a, 0x0A
-  st a, 0x3C
+ds_output:
   ldi a, 8
   ldi b, draw_input_line
   ldi c, ds_input
@@ -149,11 +188,17 @@ hk_back:
   ldi c, hk_after_action
   jmp do_call
 hk_enter:
-  clr a
-  st a, line_len
-  st a, cursor_pos
-  st a, view_start
-  jmp hk_after_action
+  ldi a, 36
+  ldi b, submit_line
+  ldi c, hk_after_submit
+  jmp do_call
+hk_after_submit:
+  ldi a, 2
+  ldi b, draw_screen
+  ldi c, hk_enter_done
+  jmp do_call
+hk_enter_done:
+  jmp do_return
 hk_after_action:
   ldi a, 7
   ldi b, fix_view
@@ -170,32 +215,28 @@ hk_ignore:
   jmp do_return
 
 .bank 4
+; Строка состояния: OK F=<свободная память>.
 print_status:
-  ldi a, status_str
-ps_loop:
+  ldi a, status_prefix
+pss_loop:
   ld d, a
   test d
-  jz ps_done
+  jz pss_done
   st d, 0x3C
   inc a
-  jmp ps_loop
-ps_done:
+  jmp pss_loop
+pss_done:
+  ld a, free_bytes
+  st a, expr_acc
+  ld a, free_bytes+1
+  st a, expr_acc+1
+  ldi a, 32
+  ldi b, print_uint_term
+  ldi c, pss_ret
+  jmp do_call
+pss_ret:
   jmp do_return
-
-print_hello:
-  ldi a, hello_str
-ph_loop:
-  ld d, a
-  test d
-  jz ph_done
-  st d, 0x3C
-  inc a
-  jmp ph_loop
-ph_done:
-  jmp do_return
-
-status_str db 79,75,32,70,61,49,54,50,53,54,0
-hello_str db 72,69,76,76,79,0
+status_prefix db 79,75,32,70,61,0
 
 .bank 5
 ; Вставка key_char в позицию курсора, если символ печатный и есть место.
@@ -341,3 +382,2271 @@ dil_cursor:
   jnz dil_cursor
 dil_done:
   jmp do_return
+
+.bank 9
+; Буфер вывода: две строки по 11 символов. 12-й столбец оставлен под курсор.
+out_row0 db 32,32,32,32,32,32,32,32,32,32,32
+out_row1 db 32,32,32,32,32,32,32,32,32,32,32
+out_pos db 0
+
+; Сдвинуть нижнюю строку вывода вверх и очистить нижнюю.
+out_scroll:
+  ldi a, out_row1
+  ldi b, out_row0
+  ldi c, 11
+os_copy:
+  ld d, a
+  st d, b
+  inc a
+  inc b
+  dec c
+  jnz os_copy
+  ldi a, out_row1
+  ldi c, 11
+  ldi d, 32
+os_clear:
+  st d, a
+  inc a
+  dec c
+  jnz os_clear
+  ldi a, 11
+  st a, out_pos
+  jmp do_return
+
+; Вывести символ из common bank_val.
+out_char:
+  ld a, out_pos
+  ldi b, 22
+  cmp a, b
+  jc oc_write
+  ldi a, 9
+  ldi b, out_scroll
+  ldi c, oc_scrolled
+  jmp do_call
+oc_scrolled:
+oc_write:
+  ld b, out_pos
+  ldi a, out_row0
+  add a, b
+  ld d, bank_val
+  st d, a
+  ld a, out_pos
+  inc a
+  st a, out_pos
+  jmp do_return
+
+; Переход на новую строку вывода.
+out_newline:
+  ld a, out_pos
+  ldi b, 11
+  cmp a, b
+  jc on_blank
+  ldi a, 9
+  ldi b, out_scroll
+  ldi c, on_done
+  jmp do_call
+on_blank:
+  ldi a, 11
+  st a, out_pos
+on_done:
+  jmp do_return
+
+; Очистить буфер вывода.
+out_clear:
+  ldi a, out_row0
+  ldi c, 22
+  ldi d, 32
+ocl_loop:
+  st d, a
+  inc a
+  dec c
+  jnz ocl_loop
+  clr a
+  st a, out_pos
+  jmp do_return
+
+.bank 10
+; 26 переменных A..Z, каждая по два байта (младший, старший).
+vars db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+
+; Получить значение переменной: index в common bank_addr -> expr_acc.
+get_var:
+  ld a, bank_addr
+  shl a
+  ldi b, vars
+  add b, a
+  ld a, b
+  st a, expr_acc
+  inc b
+  ld a, b
+  st a, expr_acc+1
+  jmp do_return
+
+; Записать expr_acc в переменную с индексом bank_addr.
+set_var:
+  ld a, bank_addr
+  shl a
+  ldi b, vars
+  add b, a
+  ld a, expr_acc
+  st a, b
+  inc b
+  ld a, expr_acc+1
+  st a, b
+  jmp do_return
+
+; Очистить все переменные.
+clear_vars:
+  ldi b, vars
+  ldi c, 52
+  clr a
+cv_loop:
+  st a, b
+  inc b
+  dec c
+  jnz cv_loop
+  jmp do_return
+
+.bank 11
+; Стек выражений: запись из трёх байт (операция, левое слово low, high).
+expr_stack db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+stack_sp db 0
+
+; Сбросить стек выражений.
+stack_reset:
+  clr a
+  st a, stack_sp
+  jmp do_return
+
+; Положить op_char и expr_acc в стек.
+push_expr:
+  ld a, stack_sp
+  ldi b, 30
+  cmp a, b
+  jnc pe_done
+  ldi b, expr_stack
+  add b, a
+  ld a, op_char
+  st a, b
+  inc b
+  ld a, expr_acc
+  st a, b
+  inc b
+  ld a, expr_acc+1
+  st a, b
+  ld a, stack_sp
+  ldi b, 3
+  add a, b
+  st a, stack_sp
+pe_done:
+  jmp do_return
+
+; Снять верхнюю запись: op_char и expr_tmp (левое значение).
+pop_expr:
+  ld a, stack_sp
+  ldi b, 3
+  sub a, b
+  st a, stack_sp
+  ldi b, expr_stack
+  add b, a
+  ld a, b
+  st a, op_char
+  inc b
+  ld a, b
+  st a, expr_tmp
+  inc b
+  ld a, b
+  st a, expr_tmp+1
+  jmp do_return
+
+.bank 12
+; Служебное состояние отрисовки области вывода.
+do_count db 0
+
+; Отрисовать две строки из банка 9 (адреса 0x80 и 0x8B) с переводами строк.
+draw_output:
+  ldi a, 0x80
+  st a, bank_addr
+  ldi a, 12
+  ldi b, draw_row
+  ldi c, dro_ret1
+  jmp do_call
+dro_ret1:
+  ldi a, 0x8B
+  st a, bank_addr
+  ldi a, 12
+  ldi b, draw_row
+  ldi c, dro_ret2
+  jmp do_call
+dro_ret2:
+  jmp do_return
+
+; Вывести 11 символов из банка 9 по адресу bank_addr и перевод строки.
+draw_row:
+  ldi a, 11
+  st a, do_count
+dr_loop:
+  ldi a, 9
+  ldi b, bank_read_stub
+  ldi c, dr_after
+  jmp do_call
+dr_after:
+  ld a, bank_val
+  st a, 0x3C
+  ld a, do_count
+  dec a
+  st a, do_count
+  jz dr_newline
+  ld a, bank_addr
+  inc a
+  st a, bank_addr
+  jmp dr_loop
+dr_newline:
+  ldi a, 0x0A
+  st a, 0x3C
+  jmp do_return
+
+.bank 13
+; Служебные данные поиска следующей строки.
+pb_bank db 128
+pb_best_low db 0xFF
+pb_best_high db 0xFF
+pb_best_bank db 0
+
+; Найти следующую строку с номером больше line_no.
+; При успехе: line_bank = банк строки, line_no = её номер.
+; Если строк больше нет: line_bank = 0.
+find_next_line:
+  ldi a, 128
+  st a, pb_bank
+  ldi a, 0xFF
+  st a, pb_best_low
+  st a, pb_best_high
+  clr a
+  st a, pb_best_bank
+fn_loop:
+  ld a, pb_bank
+  st a, key_char
+  ldi a, 14
+  ldi b, read_line_info
+  ldi c, fn_after_read
+  jmp do_call
+fn_after_read:
+  ld a, expr_tmp
+  test a
+  jz fn_next
+  ; candidate > line_no ?
+  ld a, expr_acc+1
+  ld b, line_no+1
+  cmp a, b
+  jc fn_next
+  jnz fn_candidate_gt
+  ld a, expr_acc
+  ld b, line_no
+  cmp a, b
+  jc fn_next
+  jz fn_next
+fn_candidate_gt:
+  ; candidate < best ?
+  ld a, expr_acc+1
+  ld b, pb_best_high
+  cmp a, b
+  jc fn_better
+  jnz fn_next
+  ld a, expr_acc
+  ld b, pb_best_low
+  cmp a, b
+  jc fn_better
+  jmp fn_next
+fn_better:
+  ld a, expr_acc
+  st a, pb_best_low
+  ld a, expr_acc+1
+  st a, pb_best_high
+  ld a, pb_bank
+  st a, pb_best_bank
+fn_next:
+  ld a, pb_bank
+  inc a
+  st a, pb_bank
+  ldi b, 255
+  cmp a, b
+  jc fn_loop
+  ld a, pb_best_bank
+  st a, line_bank
+  test a
+  jz fn_done
+  ld a, pb_best_low
+  st a, line_no
+  ld a, pb_best_high
+  st a, line_no+1
+fn_done:
+  jmp do_return
+
+.bank 14
+; Показать текущий номер строки на цифровом индикаторе.
+show_line:
+  ld a, line_no
+  st a, 0x3A
+  ld a, line_no+1
+  st a, 0x3B
+  jmp do_return
+
+; Прочитать из банка, номер которого лежит в key_char, длину и номер строки.
+; Результат: expr_tmp — длина (0 = свободный банк), expr_acc — номер строки.
+read_line_info:
+  ldi a, 0x82
+  st a, bank_addr
+  ld a, key_char
+  ldi b, bank_read_stub
+  ldi c, rli_len
+  jmp do_call
+rli_len:
+  ld a, bank_val
+  st a, expr_tmp
+  test a
+  jz rli_done
+  ldi a, 0x80
+  st a, bank_addr
+  ld a, key_char
+  ldi b, bank_read_stub
+  ldi c, rli_low
+  jmp do_call
+rli_low:
+  ld a, bank_val
+  st a, expr_acc
+  ldi a, 0x81
+  st a, bank_addr
+  ld a, key_char
+  ldi b, bank_read_stub
+  ldi c, rli_high
+  jmp do_call
+rli_high:
+  ld a, bank_val
+  st a, expr_acc+1
+rli_done:
+  jmp do_return
+
+.bank 15
+; Поиск строки с номером line_no. Если её нет, ищется первый свободный банк.
+; Результат: line_bank — найденный банк (0 — нет), expr_tmp=1 — совпадение,
+; expr_tmp=0 — свободный банк или отсутствие места.
+sf_bank db 128
+sf_free db 0
+
+find_line_or_free:
+  ldi a, 128
+  st a, sf_bank
+  clr a
+  st a, sf_free
+sf_loop:
+  ld a, sf_bank
+  st a, key_char
+  ldi a, 14
+  ldi b, read_line_info
+  ldi c, sf_after
+  jmp do_call
+sf_after:
+  ld a, expr_tmp
+  test a
+  jnz sf_used
+  ld a, sf_free
+  test a
+  jnz sf_next
+  ld a, sf_bank
+  st a, sf_free
+  jmp sf_next
+sf_used:
+  ld a, expr_acc+1
+  ld b, line_no+1
+  cmp a, b
+  jnz sf_next
+  ld a, expr_acc
+  ld b, line_no
+  cmp a, b
+  jnz sf_next
+  ; точное совпадение
+  ld a, sf_bank
+  st a, line_bank
+  ldi a, 1
+  st a, expr_tmp
+  jmp do_return
+sf_next:
+  ld a, sf_bank
+  inc a
+  st a, sf_bank
+  ldi b, 255
+  cmp a, b
+  jc sf_loop
+  ld a, sf_free
+  st a, line_bank
+  clr a
+  st a, expr_tmp
+  jmp do_return
+
+.bank 16
+; Очистить программную память: банки 128..254, поле длины = 0.
+pc_bank db 128
+
+program_clear:
+  ldi a, 0x82
+  st a, bank_addr
+  clr a
+  st a, bank_val
+  ldi a, 128
+  st a, pc_bank
+pc_loop:
+  ld a, pc_bank
+  ldi b, bank_write_stub
+  ldi c, pc_next
+  jmp do_call
+pc_next:
+  ld a, pc_bank
+  inc a
+  st a, pc_bank
+  ldi b, 255
+  cmp a, b
+  jc pc_loop
+  ldi a, 0x80
+  st a, free_bytes
+  ldi a, 0x3F
+  st a, free_bytes+1
+  clr a
+  st a, line_no
+  st a, line_no+1
+  st a, line_bank
+  jmp do_return
+
+.bank 17
+; Загрузить текст текущей строки (line_bank) в line_buf.
+pl_idx db 0
+
+program_load_line:
+  ldi a, 0x82
+  st a, bank_addr
+  ld a, line_bank
+  ldi b, bank_read_stub
+  ldi c, pl_len
+  jmp do_call
+pl_len:
+  ld a, bank_val
+  st a, line_len
+  ldi a, 0x83
+  st a, bank_addr
+  clr a
+  st a, pl_idx
+pl_loop:
+  ld a, pl_idx
+  ld b, line_len
+  cmp a, b
+  jc pl_read
+  jmp do_return
+pl_read:
+  ld a, line_bank
+  ldi b, bank_read_stub
+  ldi c, pl_after
+  jmp do_call
+pl_after:
+  ld a, pl_idx
+  ldi b, line_buf
+  add b, a
+  ld a, bank_val
+  st a, b
+  ld a, pl_idx
+  inc a
+  st a, pl_idx
+  ld a, bank_addr
+  inc a
+  st a, bank_addr
+  jmp pl_loop
+
+.bank 18
+; Временные данные записи/удаления строки.
+ps_header db 0,0,0
+ps_idx db 0
+
+; Записать текущую строку (line_no, line_buf, line_len) в банк line_bank.
+; expr_tmp из поиска: 1 — замена, 0 — новая строка.
+program_store_text:
+  ld a, line_no
+  st a, ps_header
+  ld a, line_no+1
+  st a, ps_header+1
+  ld a, line_len
+  st a, ps_header+2
+  clr a
+  st a, ps_idx
+ps_hloop:
+  ld a, ps_idx
+  ldi b, 3
+  cmp a, b
+  jc ps_hwrite
+  jmp ps_text_start
+ps_hwrite:
+  ldi b, 0x80
+  add a, b
+  st a, bank_addr
+  ld a, ps_idx
+  ldi b, ps_header
+  add b, a
+  ld a, b
+  st a, bank_val
+  ld a, line_bank
+  ldi b, bank_write_stub
+  ldi c, ps_hnext
+  jmp do_call
+ps_hnext:
+  ld a, ps_idx
+  inc a
+  st a, ps_idx
+  jmp ps_hloop
+ps_text_start:
+  ldi a, 0x83
+  st a, bank_addr
+  clr a
+  st a, ps_idx
+ps_tloop:
+  ld a, ps_idx
+  ld b, line_len
+  cmp a, b
+  jc ps_twrite
+  jmp do_return
+ps_twrite:
+  ld a, ps_idx
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  st a, bank_val
+  ld a, line_bank
+  ldi b, bank_write_stub
+  ldi c, ps_tnext
+  jmp do_call
+ps_tnext:
+  ld a, ps_idx
+  inc a
+  st a, ps_idx
+  ld a, bank_addr
+  inc a
+  st a, bank_addr
+  jmp ps_tloop
+
+.bank 19
+; Удалить текущую строку, обнулив её длину.
+program_delete_line:
+  ldi a, 0x82
+  st a, bank_addr
+  clr a
+  st a, bank_val
+  ld a, line_bank
+  ldi b, bank_write_stub
+  ldi c, pd_after
+  jmp do_call
+pd_after:
+  ld a, free_bytes
+  ldi b, 0x80
+  add a, b
+  st a, free_bytes
+  ld a, free_bytes+1
+  ldi b, 0
+  adc a, b
+  st a, free_bytes+1
+  jmp do_return
+
+.bank 20
+; 16-битные целые: expr_acc = expr_tmp + expr_acc.
+math_add:
+  ld a, expr_tmp
+  ld b, expr_acc
+  add a, b
+  st a, expr_acc
+  ld a, expr_tmp+1
+  ld b, expr_acc+1
+  adc a, b
+  st a, expr_acc+1
+  jmp do_return
+
+; expr_acc = expr_tmp - expr_acc.
+math_sub:
+  ld a, expr_tmp
+  ld b, expr_acc
+  sub a, b
+  st a, expr_acc
+  ld a, expr_tmp+1
+  ld b, expr_acc+1
+  sbb a, b
+  st a, expr_acc+1
+  jmp do_return
+
+; expr_acc = -expr_acc.
+math_neg:
+  clr a
+  ld b, expr_acc
+  sub a, b
+  st a, expr_acc
+  clr a
+  ld b, expr_acc+1
+  sbb a, b
+  st a, expr_acc+1
+  jmp do_return
+
+.bank 21
+mm_sign db 0
+
+; expr_acc = expr_tmp * expr_acc (знаковая 16-битная, младшие 16 бит).
+math_mul:
+  ld a, expr_tmp+1
+  ld b, expr_acc+1
+  xor a, b
+  ldi b, 0x80
+  and a, b
+  st a, mm_sign
+  ; |expr_tmp|
+  ld a, expr_tmp+1
+  test a
+  jns mm_tmp_pos
+  clr a
+  ld b, expr_tmp
+  sub a, b
+  st a, expr_tmp
+  clr a
+  ld b, expr_tmp+1
+  sbb a, b
+  st a, expr_tmp+1
+mm_tmp_pos:
+  ; |expr_acc|
+  ld a, expr_acc+1
+  test a
+  jns mm_acc_pos
+  clr a
+  ld b, expr_acc
+  sub a, b
+  st a, expr_acc
+  clr a
+  ld b, expr_acc+1
+  sbb a, b
+  st a, expr_acc+1
+mm_acc_pos:
+  ldi a, 22
+  ldi b, mul_u16
+  ldi c, mm_after
+  jmp do_call
+mm_after:
+  ld a, mm_sign
+  test a
+  jz mm_done
+  clr a
+  ld b, expr_acc
+  sub a, b
+  st a, expr_acc
+  clr a
+  ld b, expr_acc+1
+  sbb a, b
+  st a, expr_acc+1
+mm_done:
+  jmp do_return
+
+.bank 22
+mu_res db 0,0
+mu_count db 0
+
+; Беззнаковое умножение expr_tmp * expr_acc, младшие 16 бит в expr_acc.
+mul_u16:
+  clr a
+  st a, mu_res
+  st a, mu_res+1
+  ldi a, 16
+  st a, mu_count
+mu_loop:
+  ld a, expr_acc
+  ldi b, 1
+  and a, b
+  test a
+  jz mu_no_add
+  ld a, mu_res
+  ld b, expr_tmp
+  add a, b
+  st a, mu_res
+  ld a, mu_res+1
+  ld b, expr_tmp+1
+  adc a, b
+  st a, mu_res+1
+mu_no_add:
+  ld a, expr_tmp
+  shl a
+  st a, expr_tmp
+  ld a, expr_tmp+1
+  rcl a
+  st a, expr_tmp+1
+  ld a, expr_acc+1
+  shr a
+  st a, expr_acc+1
+  ld a, expr_acc
+  rcr a
+  st a, expr_acc
+  ld a, mu_count
+  dec a
+  st a, mu_count
+  jnz mu_loop
+  ld a, mu_res
+  st a, expr_acc
+  ld a, mu_res+1
+  st a, expr_acc+1
+  jmp do_return
+
+.bank 23
+md_sign db 0
+
+; expr_acc = expr_tmp / expr_acc (знаковое целое, усечение к нулю).
+math_div:
+  ld a, expr_acc
+  ld b, expr_acc+1
+  or a, b
+  test a
+  jnz md_nonzero
+  ldi a, 2
+  st a, error
+  clr a
+  st a, expr_acc
+  st a, expr_acc+1
+  jmp do_return
+md_nonzero:
+  ld a, expr_tmp+1
+  ld b, expr_acc+1
+  xor a, b
+  ldi b, 0x80
+  and a, b
+  st a, md_sign
+  ; |expr_tmp|
+  ld a, expr_tmp+1
+  test a
+  jns md_tmp_pos
+  clr a
+  ld b, expr_tmp
+  sub a, b
+  st a, expr_tmp
+  clr a
+  ld b, expr_tmp+1
+  sbb a, b
+  st a, expr_tmp+1
+md_tmp_pos:
+  ; |expr_acc|
+  ld a, expr_acc+1
+  test a
+  jns md_acc_pos
+  clr a
+  ld b, expr_acc
+  sub a, b
+  st a, expr_acc
+  clr a
+  ld b, expr_acc+1
+  sbb a, b
+  st a, expr_acc+1
+md_acc_pos:
+  ldi a, 24
+  ldi b, div_u16
+  ldi c, md_after
+  jmp do_call
+md_after:
+  ld a, md_sign
+  test a
+  jz md_done
+  clr a
+  ld b, expr_acc
+  sub a, b
+  st a, expr_acc
+  clr a
+  ld b, expr_acc+1
+  sbb a, b
+  st a, expr_acc+1
+md_done:
+  jmp do_return
+
+.bank 24
+dq_quot db 0,0
+
+; Беззнаковое деление expr_tmp / expr_acc (делитель не равен нулю).
+div_u16:
+  clr a
+  st a, dq_quot
+  st a, dq_quot+1
+dq_loop:
+  ld a, expr_tmp+1
+  ld b, expr_acc+1
+  cmp a, b
+  jc dq_done
+  jnz dq_sub
+  ld a, expr_tmp
+  ld b, expr_acc
+  cmp a, b
+  jc dq_done
+dq_sub:
+  ld a, expr_tmp
+  ld b, expr_acc
+  sub a, b
+  st a, expr_tmp
+  ld a, expr_tmp+1
+  ld b, expr_acc+1
+  sbb a, b
+  st a, expr_tmp+1
+  ld a, dq_quot
+  ldi b, 1
+  add a, b
+  st a, dq_quot
+  ld a, dq_quot+1
+  ldi b, 0
+  adc a, b
+  st a, dq_quot+1
+  jmp dq_loop
+dq_done:
+  ld a, dq_quot
+  st a, expr_acc
+  ld a, dq_quot+1
+  st a, expr_acc+1
+  jmp do_return
+
+.bank 25
+; Разобрать множитель: число, переменную, (выражение), унарный + или -.
+parse_factor:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, pf_after_skip
+  jmp do_call
+pf_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc pf_have
+  jmp pf_error
+pf_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "("
+  cmp a, b
+  jz pf_paren
+  ldi b, "+"
+  cmp a, b
+  jz pf_plus
+  ldi b, "-"
+  cmp a, b
+  jz pf_minus
+  ; цифра?
+  ldi b, "0"
+  sub a, b
+  ldi b, 10
+  cmp a, b
+  jc pf_number
+  ; переменная (или ошибка)
+  jmp pf_variable
+pf_paren:
+  ldi a, 30
+  ldi b, parse_paren
+  ldi c, pf_done
+  jmp do_call
+pf_plus:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 25
+  ldi b, parse_factor
+  ldi c, pf_done
+  jmp do_call
+pf_minus:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 25
+  ldi b, parse_factor
+  ldi c, pf_minus_after
+  jmp do_call
+pf_minus_after:
+  ldi a, 20
+  ldi b, math_neg
+  ldi c, pf_done
+  jmp do_call
+pf_variable:
+  ldi a, 31
+  ldi b, parse_variable
+  ldi c, pf_done
+  jmp do_call
+pf_number:
+  ldi a, 27
+  ldi b, parse_number
+  ldi c, pf_done
+  jmp do_call
+pf_error:
+  ldi a, 1
+  st a, error
+  jmp do_return
+pf_done:
+  jmp do_return
+
+.bank 26
+; Разобрать терм: множители, умножение и деление.
+parse_term:
+  ldi a, 25
+  ldi b, parse_factor
+  ldi c, pt_loop
+  jmp do_call
+pt_loop:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, pt_after_skip
+  jmp do_call
+pt_after_skip:
+  ld a, error
+  test a
+  jnz pt_done
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc pt_have
+  jmp pt_done
+pt_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "*"
+  cmp a, b
+  jz pt_mul
+  ldi b, "/"
+  cmp a, b
+  jz pt_div
+  jmp pt_done
+pt_mul:
+  ldi a, "*"
+  st a, op_char
+  jmp pt_op_common
+pt_div:
+  ldi a, "/"
+  st a, op_char
+pt_op_common:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 11
+  ldi b, push_expr
+  ldi c, pt_after_push
+  jmp do_call
+pt_after_push:
+  ldi a, 25
+  ldi b, parse_factor
+  ldi c, pt_after_rhs
+  jmp do_call
+pt_after_rhs:
+  ldi a, 11
+  ldi b, pop_expr
+  ldi c, pt_after_pop
+  jmp do_call
+pt_after_pop:
+  ld a, op_char
+  ldi b, "*"
+  cmp a, b
+  jz pt_do_mul
+  ldi a, 23
+  ldi b, math_div
+  ldi c, pt_loop
+  jmp do_call
+pt_do_mul:
+  ldi a, 21
+  ldi b, math_mul
+  ldi c, pt_loop
+  jmp do_call
+pt_done:
+  jmp do_return
+
+.bank 27
+pn_value db 0
+
+parse_number:
+  clr a
+  st a, expr_acc
+  st a, expr_acc+1
+pn_loop:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc pn_have
+  jmp do_return
+pn_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "0"
+  sub a, b
+  st a, pn_value
+  ldi b, 10
+  cmp a, b
+  jc pn_digit
+  jmp do_return
+pn_digit:
+  ldi a, 10
+  st a, expr_tmp
+  clr a
+  st a, expr_tmp+1
+  ldi a, 21
+  ldi b, math_mul
+  ldi c, pn_after_mul
+  jmp do_call
+pn_after_mul:
+  ld a, expr_acc
+  ld b, pn_value
+  add a, b
+  st a, expr_acc
+  ld a, expr_acc+1
+  ldi b, 0
+  adc a, b
+  st a, expr_acc+1
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp pn_loop
+
+.bank 28
+; Разобрать выражение: термы, сложение и вычитание.
+parse_expr:
+  ldi a, 26
+  ldi b, parse_term
+  ldi c, px_loop
+  jmp do_call
+px_loop:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, px_after_skip
+  jmp do_call
+px_after_skip:
+  ld a, error
+  test a
+  jnz px_done
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc px_have
+  jmp px_done
+px_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "+"
+  cmp a, b
+  jz px_plus
+  ldi b, "-"
+  cmp a, b
+  jz px_minus
+  jmp px_done
+px_plus:
+  ldi a, "+"
+  st a, op_char
+  jmp px_op_common
+px_minus:
+  ldi a, "-"
+  st a, op_char
+px_op_common:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 11
+  ldi b, push_expr
+  ldi c, px_after_push
+  jmp do_call
+px_after_push:
+  ldi a, 26
+  ldi b, parse_term
+  ldi c, px_after_rhs
+  jmp do_call
+px_after_rhs:
+  ldi a, 11
+  ldi b, pop_expr
+  ldi c, px_after_pop
+  jmp do_call
+px_after_pop:
+  ld a, op_char
+  ldi b, "+"
+  cmp a, b
+  jz px_do_add
+  ldi a, 20
+  ldi b, math_sub
+  ldi c, px_loop
+  jmp do_call
+px_do_add:
+  ldi a, 20
+  ldi b, math_add
+  ldi c, px_loop
+  jmp do_call
+px_done:
+  jmp do_return
+
+.bank 29
+; Пропустить пробелы в line_buf начиная с parse_pos.
+skip_spaces:
+ss_loop:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc ss_have
+  jmp do_return
+ss_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 32
+  cmp a, b
+  jnz ss_done
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp ss_loop
+ss_done:
+  jmp do_return
+
+.bank 30
+; Разобрать (выражение). parse_pos указывает на '('.
+parse_paren:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, pp_after_expr
+  jmp do_call
+pp_after_expr:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, pp_after_skip
+  jmp do_call
+pp_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc pp_have
+  jmp pp_error
+pp_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, ")"
+  cmp a, b
+  jnz pp_error
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp do_return
+pp_error:
+  ldi a, 1
+  st a, error
+  jmp do_return
+
+.bank 31
+; Разобрать переменную A..Z. parse_pos указывает на букву.
+parse_variable:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "a"
+  cmp a, b
+  jc pv_upper
+  ldi b, 0x20
+  sub a, b
+pv_upper:
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jc pv_ok
+  jmp pv_error
+pv_ok:
+  st a, bank_addr
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 10
+  ldi b, get_var
+  ldi c, pv_after
+  jmp do_call
+pv_after:
+  jmp do_return
+pv_error:
+  ldi a, 1
+  st a, error
+  jmp do_return
+
+.bank 32
+pr_mode db 0
+pr_idx db 0
+pr_char db 0
+pr_digits db 0,0,0,0,0
+
+; Беззнаковое число expr_acc -> буфер вывода.
+print_uint_out:
+  clr a
+  st a, pr_mode
+  jmp pr_uint_core
+
+; Беззнаковое число expr_acc -> терминал (для строки состояния).
+print_uint_term:
+  ldi a, 1
+  st a, pr_mode
+  jmp pr_uint_core
+
+; Вывести символ pr_char в выбранный режимом pr_mode поток.
+pr_putchar:
+  ld a, pr_mode
+  test a
+  jnz prp_term
+  ld a, pr_char
+  st a, bank_val
+  ldi a, 9
+  ldi b, out_char
+  ldi c, prp_done
+  jmp do_call
+prp_term:
+  ld a, pr_char
+  st a, 0x3C
+prp_done:
+  jmp do_return
+
+pr_uint_core:
+  clr a
+  st a, pr_idx
+pr_digit_loop:
+  ld a, expr_acc
+  st a, expr_tmp
+  ld a, expr_acc+1
+  st a, expr_tmp+1
+  ldi a, 10
+  st a, expr_acc
+  clr a
+  st a, expr_acc+1
+  ldi a, 23
+  ldi b, math_div
+  ldi c, pr_after_div
+  jmp do_call
+pr_after_div:
+  ld a, pr_idx
+  ldi b, pr_digits
+  add b, a
+  ld a, expr_tmp
+  st a, b
+  ld a, pr_idx
+  inc a
+  st a, pr_idx
+  ld a, expr_acc
+  ld b, expr_acc+1
+  or a, b
+  test a
+  jnz pr_digit_loop
+  ld a, pr_idx
+  dec a
+  st a, pr_idx
+pr_print_loop:
+  ld a, pr_idx
+  ldi b, pr_digits
+  add b, a
+  ld a, b
+  ldi b, "0"
+  add a, b
+  st a, pr_char
+  ldi a, 32
+  ldi b, pr_putchar
+  ldi c, pr_after_put
+  jmp do_call
+pr_after_put:
+  ld a, pr_idx
+  test a
+  jz pr_done
+  dec a
+  st a, pr_idx
+  jmp pr_print_loop
+pr_done:
+  jmp do_return
+
+.bank 33
+; Знаковое число expr_acc -> буфер вывода.
+print_int_out:
+  ld a, expr_acc+1
+  test a
+  jns pi_pos
+  ldi a, "-"
+  st a, bank_val
+  ldi a, 9
+  ldi b, out_char
+  ldi c, pi_after_minus
+  jmp do_call
+pi_after_minus:
+  clr a
+  ld b, expr_acc
+  sub a, b
+  st a, expr_acc
+  clr a
+  ld b, expr_acc+1
+  sbb a, b
+  st a, expr_acc+1
+pi_pos:
+  ldi a, 32
+  ldi b, print_uint_out
+  ldi c, pi_done
+  jmp do_call
+pi_done:
+  jmp do_return
+
+.bank 34
+nl_instr db 0
+
+; Привести буквы вне строковых литералов к верхнему регистру.
+; parse_pos используется как индекс и по завершении равен line_len.
+normalize_line:
+  clr a
+  st a, nl_instr
+  st a, parse_pos
+nl_loop:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc nl_have
+  jmp do_return
+nl_have:
+  ld b, parse_pos
+  ldi c, line_buf
+  add b, c
+  ld a, b
+  ldi b, 34
+  cmp a, b
+  jz nl_toggle
+  ld b, nl_instr
+  test b
+  jnz nl_next
+  ldi b, "a"
+  cmp a, b
+  jc nl_next
+  ldi b, 0x20
+  sub a, b
+  ld d, parse_pos
+  ldi b, line_buf
+  add b, d
+  st a, b
+  jmp nl_next
+nl_toggle:
+  ld a, nl_instr
+  ldi b, 1
+  xor a, b
+  st a, nl_instr
+nl_next:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp nl_loop
+
+.bank 35
+er_ptr db 0
+err_syntax db 63,83,89,78,84,65,88,0
+err_div db 63,68,73,86,47,48,0
+err_mem db 63,77,69,77,0
+err_other db 63,69,82,82,79,82,0
+
+; Вывести сообщение об ошибке (код в common error) и сбросить error.
+report_error:
+  ld a, error
+  ldi b, 1
+  cmp a, b
+  jz re_syntax
+  ldi b, 2
+  cmp a, b
+  jz re_div
+  ldi b, 3
+  cmp a, b
+  jz re_mem
+  ldi a, err_other
+  st a, er_ptr
+  jmp re_loop
+re_syntax:
+  ldi a, err_syntax
+  st a, er_ptr
+  jmp re_loop
+re_div:
+  ldi a, err_div
+  st a, er_ptr
+  jmp re_loop
+re_mem:
+  ldi a, err_mem
+  st a, er_ptr
+re_loop:
+  ld a, er_ptr
+  ld b, a
+  test b
+  jz re_done
+  st b, bank_val
+  ldi a, 9
+  ldi b, out_char
+  ldi c, re_after
+  jmp do_call
+re_after:
+  ld a, er_ptr
+  inc a
+  st a, er_ptr
+  jmp re_loop
+re_done:
+  ldi a, 9
+  ldi b, out_newline
+  ldi c, re_end
+  jmp do_call
+re_end:
+  clr a
+  st a, error
+  jmp do_return
+
+.bank 36
+; Обработка нажатия Enter: строка программы или прямая команда.
+submit_line:
+  clr a
+  st a, error
+  st a, running
+  ld a, line_len
+  test a
+  jz sl_finish
+  ldi a, 34
+  ldi b, normalize_line
+  ldi c, sl_norm
+  jmp do_call
+sl_norm:
+  clr a
+  st a, parse_pos
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, sl_skip
+  jmp do_call
+sl_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc sl_have
+  jmp sl_finish
+sl_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "0"
+  sub a, b
+  ldi b, 10
+  cmp a, b
+  jc sl_program
+  ldi a, 37
+  ldi b, execute_statement
+  ldi c, sl_check_error
+  jmp do_call
+sl_program:
+  ldi a, 39
+  ldi b, program_line_entry
+  ldi c, sl_check_error
+  jmp do_call
+sl_check_error:
+  ld a, error
+  test a
+  jz sl_finish
+  ldi a, 35
+  ldi b, report_error
+  ldi c, sl_finish
+  jmp do_call
+sl_finish:
+  clr a
+  st a, line_len
+  st a, cursor_pos
+  st a, view_start
+  st a, line_no
+  st a, line_no+1
+  st a, running
+  ldi a, 14
+  ldi b, show_line
+  ldi c, sl_done
+  jmp do_call
+sl_done:
+  jmp do_return
+
+.bank 37
+ex_var db 0
+ex_start db 0
+
+execute_statement:
+  ld a, parse_pos
+  st a, ex_start
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jc ex_letter
+  jmp ex_dispatch
+ex_letter:
+  st a, ex_var
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, ex_after_first
+  jmp do_call
+ex_after_first:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc ex_check_eq
+  jmp ex_restore_dispatch
+ex_check_eq:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "="
+  cmp a, b
+  jnz ex_restore_dispatch
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ld a, ex_var
+  st a, key_char
+  ldi a, 50
+  ldi b, eval_assignment
+  ldi c, ex_done
+  jmp do_call
+ex_restore_dispatch:
+  ld a, ex_start
+  st a, parse_pos
+ex_dispatch:
+  ldi a, 48
+  ldi b, dispatch_command
+  ldi c, ex_done
+  jmp do_call
+ex_done:
+  jmp do_return
+
+.bank 38
+; Выполнить программу с первой строки до END, ошибки или конца.
+run_program:
+  clr a
+  st a, error
+  st a, line_no
+  st a, line_no+1
+  ldi a, 1
+  st a, running
+rp_loop:
+  ldi a, 47
+  ldi b, run_one_line
+  ldi c, rp_after_line
+  jmp do_call
+rp_after_line:
+  ld a, line_bank
+  test a
+  jz rp_done
+  ld a, error
+  test a
+  jnz rp_done
+  ld a, running
+  test a
+  jz rp_done
+  jmp rp_loop
+rp_done:
+  clr a
+  st a, running
+  jmp do_return
+
+.bank 39
+; Разбор номера строки программы и проверка диапазона.
+program_line_entry:
+  ldi a, 27
+  ldi b, parse_number
+  ldi c, ple_after_num
+  jmp do_call
+ple_after_num:
+  ld a, expr_acc
+  st a, line_no
+  ld a, expr_acc+1
+  st a, line_no+1
+  ld a, line_no
+  ld b, line_no+1
+  or a, b
+  test a
+  jz ple_bad
+  ld a, line_no+1
+  ldi b, 0x27
+  cmp a, b
+  jc ple_range_ok
+  jnz ple_bad
+  ld a, line_no
+  ldi b, 0x0F
+  cmp a, b
+  jc ple_range_ok
+  jz ple_range_ok
+  jmp ple_bad
+ple_range_ok:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, ple_commit
+  jmp do_call
+ple_commit:
+  ldi a, 43
+  ldi b, program_line_commit
+  ldi c, ple_done
+  jmp do_call
+ple_bad:
+  ldi a, 1
+  st a, error
+ple_done:
+  jmp do_return
+
+.bank 40
+; Подготовить PRINT и вызвать цикл печати в банке 49.
+do_print:
+  clr a
+  st a, view_start
+  ldi a, 49
+  ldi b, print_loop
+  ldi c, dp_ret
+  jmp do_call
+dp_ret:
+  jmp do_return
+
+; Напечатать один элемент: строку или выражение.
+print_item:
+  clr a
+  st a, view_start
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 34
+  cmp a, b
+  jz pitem_string
+  ldi a, 42
+  ldi b, print_expr_item
+  ldi c, pitem_done
+  jmp do_call
+pitem_string:
+  ldi a, 41
+  ldi b, print_string_item
+  ldi c, pitem_done
+  jmp do_call
+pitem_done:
+  jmp do_return
+
+.bank 41
+; Вывести строковый литерал; parse_pos указывает на первую кавычку.
+print_string_item:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+psi_loop:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc psi_have
+  jmp psi_error
+psi_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 34
+  cmp a, b
+  jz psi_close
+  st a, bank_val
+  ldi a, 9
+  ldi b, out_char
+  ldi c, psi_after
+  jmp do_call
+psi_after:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp psi_loop
+psi_close:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp do_return
+psi_error:
+  ldi a, 1
+  st a, error
+  jmp do_return
+
+.bank 42
+; Вычислить и напечатать выражение в PRINT.
+print_expr_item:
+  ldi a, 11
+  ldi b, stack_reset
+  ldi c, pei_reset
+  jmp do_call
+pei_reset:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, pei_after
+  jmp do_call
+pei_after:
+  ld a, error
+  test a
+  jnz pei_done
+  ldi a, 33
+  ldi b, print_int_out
+  ldi c, pei_done
+  jmp do_call
+pei_done:
+  jmp do_return
+
+.bank 43
+; Записать или удалить строку после разбора номера.
+program_line_commit:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc plc_store
+  jmp plc_delete
+plc_store:
+  ldi a, 15
+  ldi b, find_line_or_free
+  ldi c, plc_after_find
+  jmp do_call
+plc_after_find:
+  ld a, line_bank
+  test a
+  jz plc_nomem
+  ldi a, 18
+  ldi b, program_store_text
+  ldi c, plc_after_store
+  jmp do_call
+plc_after_store:
+  ld a, expr_tmp
+  test a
+  jnz plc_done
+  ld a, free_bytes
+  ldi b, 0x80
+  sub a, b
+  st a, free_bytes
+  ld a, free_bytes+1
+  ldi b, 0
+  sbb a, b
+  st a, free_bytes+1
+  jmp plc_done
+plc_nomem:
+  ldi a, 3
+  st a, error
+  jmp plc_done
+plc_delete:
+  ldi a, 15
+  ldi b, find_line_or_free
+  ldi c, plc_after_find_del
+  jmp do_call
+plc_after_find_del:
+  ld a, line_bank
+  test a
+  jz plc_done
+  ld a, expr_tmp
+  test a
+  jz plc_done
+  ldi a, 19
+  ldi b, program_delete_line
+  ldi c, plc_done
+  jmp do_call
+plc_done:
+  jmp do_return
+
+.bank 44
+lp_first db 0
+; Вывести программу в буфер вывода.
+list_program:
+  ldi a, 9
+  ldi b, out_clear
+  ldi c, lp_start
+  jmp do_call
+lp_start:
+  ldi a, 1
+  st a, lp_first
+  clr a
+  st a, line_no
+  st a, line_no+1
+lp_loop:
+  ldi a, 13
+  ldi b, find_next_line
+  ldi c, lp_after_find
+  jmp do_call
+lp_after_find:
+  ld a, line_bank
+  test a
+  jz lp_done
+  ldi a, 17
+  ldi b, program_load_line
+  ldi c, lp_after_load
+  jmp do_call
+lp_after_load:
+  ld a, lp_first
+  test a
+  jnz lp_first_line
+  ldi a, 9
+  ldi b, out_newline
+  ldi c, lp_after_newline
+  jmp do_call
+lp_after_newline:
+lp_first_line:
+  clr a
+  st a, lp_first
+  clr a
+  st a, parse_pos
+lp_chars:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc lp_have
+  jmp lp_loop
+lp_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  st a, bank_val
+  ldi a, 9
+  ldi b, out_char
+  ldi c, lp_after_char
+  jmp do_call
+lp_after_char:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp lp_chars
+
+lp_done:
+  jmp do_return
+
+.bank 45
+; NEW: очистить программу, переменные и область вывода.
+new_program:
+  ldi a, 16
+  ldi b, program_clear
+  ldi c, np_after_clear
+  jmp do_call
+np_after_clear:
+  ldi a, 10
+  ldi b, clear_vars
+  ldi c, np_after_vars
+  jmp do_call
+np_after_vars:
+  ldi a, 9
+  ldi b, out_clear
+  ldi c, np_done
+  jmp do_call
+np_done:
+  jmp do_return
+
+.bank 46
+; Подготовить строку программы: пропустить номер и пробелы после него.
+program_line_prefix:
+  clr a
+  st a, parse_pos
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, plp_after_skip1
+  jmp do_call
+plp_after_skip1:
+  ldi a, 27
+  ldi b, parse_number
+  ldi c, plp_after_num
+  jmp do_call
+plp_after_num:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, plp_done
+  jmp do_call
+plp_done:
+  jmp do_return
+
+.bank 47
+; Найти, загрузить и выполнить одну строку программы.
+run_one_line:
+  ldi a, 13
+  ldi b, find_next_line
+  ldi c, rou_after_find
+  jmp do_call
+rou_after_find:
+  ld a, line_bank
+  test a
+  jz rou_done
+  ldi a, 17
+  ldi b, program_load_line
+  ldi c, rou_after_load
+  jmp do_call
+rou_after_load:
+  ldi a, 14
+  ldi b, show_line
+  ldi c, rou_after_show
+  jmp do_call
+rou_after_show:
+  ldi a, 46
+  ldi b, program_line_prefix
+  ldi c, rou_after_prefix
+  jmp do_call
+rou_after_prefix:
+  ldi a, 37
+  ldi b, execute_statement
+  ldi c, rou_done
+  jmp do_call
+rou_done:
+  jmp do_return
+
+.bank 48
+; Диспетчер команд по первой букве (после нормализации).
+dispatch_command:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "P"
+  cmp a, b
+  jz dc_print
+  ldi b, "L"
+  cmp a, b
+  jz dc_l
+  ldi b, "R"
+  cmp a, b
+  jz dc_r
+  ldi b, "E"
+  cmp a, b
+  jz dc_end
+  ldi b, "N"
+  cmp a, b
+  jz dc_new
+  jmp dc_error
+dc_print:
+  ld a, parse_pos
+  ldi b, 5
+  add a, b
+  st a, parse_pos
+  ldi a, 40
+  ldi b, do_print
+  ldi c, dc_done
+  jmp do_call
+dc_l:
+  ldi a, 51
+  ldi b, dispatch_l
+  ldi c, dc_done
+  jmp do_call
+dc_r:
+  ldi a, 52
+  ldi b, dispatch_r
+  ldi c, dc_done
+  jmp do_call
+dc_end:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  clr a
+  st a, running
+  jmp dc_done
+dc_new:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  ld a, running
+  test a
+  jnz dc_error
+  ldi a, 45
+  ldi b, new_program
+  ldi c, dc_done
+  jmp do_call
+dc_error:
+  ldi a, 1
+  st a, error
+dc_done:
+  jmp do_return
+
+.bank 49
+; Цикл PRINT: элементы, разделители, перевод строки.
+print_loop:
+pml_loop:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, pml_after_skip
+  jmp do_call
+pml_after_skip:
+  ld a, error
+  test a
+  jnz pml_done
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc pml_have
+  jmp pml_end
+pml_have:
+  ldi a, 40
+  ldi b, print_item
+  ldi c, pml_after_item
+  jmp do_call
+pml_after_item:
+  ld a, error
+  test a
+  jnz pml_done
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, pml_after_skip2
+  jmp do_call
+pml_after_skip2:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc pml_sep
+  jmp pml_end
+pml_sep:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 59
+  cmp a, b
+  jz pml_semi
+  ldi b, 44
+  cmp a, b
+  jz pml_comma
+  jmp pml_error
+pml_semi:
+  ldi a, 1
+  st a, view_start
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp pml_loop
+pml_comma:
+  clr a
+  st a, view_start
+  ldi a, 32
+  st a, bank_val
+  ldi a, 9
+  ldi b, out_char
+  ldi c, pml_after_comma
+  jmp do_call
+pml_after_comma:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp pml_loop
+pml_end:
+  ld a, view_start
+  test a
+  jnz pml_done
+  ldi a, 9
+  ldi b, out_newline
+  ldi c, pml_done
+  jmp do_call
+pml_done:
+  jmp do_return
+pml_error:
+  ldi a, 1
+  st a, error
+  jmp do_return
+
+.bank 50
+ea_var db 0
+
+; Вычислить правую часть (parse_pos после '='), записать в переменную key_char.
+eval_assignment:
+  ld a, key_char
+  st a, ea_var
+  ldi a, 11
+  ldi b, stack_reset
+  ldi c, ea_after_reset
+  jmp do_call
+ea_after_reset:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, ea_after_expr
+  jmp do_call
+ea_after_expr:
+  ld a, error
+  test a
+  jnz ea_done
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, ea_after_skip
+  jmp do_call
+ea_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc ea_error
+  ld a, ea_var
+  st a, bank_addr
+  ldi a, 10
+  ldi b, set_var
+  ldi c, ea_done
+  jmp do_call
+ea_error:
+  ldi a, 1
+  st a, error
+ea_done:
+  jmp do_return
+
+.bank 51
+; Команды на L: LET или LIST.
+dispatch_l:
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jc dcl_have
+  jmp dcl_error
+dcl_have:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "E"
+  cmp a, b
+  jz dcl_let
+  ldi b, "I"
+  cmp a, b
+  jz dcl_list
+  jmp dcl_error
+dcl_let:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  ldi a, 53
+  ldi b, let_statement
+  ldi c, dcl_done
+  jmp do_call
+dcl_list:
+  ld a, parse_pos
+  ldi b, 4
+  add a, b
+  st a, parse_pos
+  ld a, running
+  test a
+  jnz dcl_error
+  ldi a, 44
+  ldi b, list_program
+  ldi c, dcl_done
+  jmp do_call
+dcl_error:
+  ldi a, 1
+  st a, error
+dcl_done:
+  jmp do_return
+
+.bank 52
+; Команды на R: REM или RUN.
+dispatch_r:
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jc dcr_have
+  jmp dcr_error
+dcr_have:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "E"
+  cmp a, b
+  jz dcr_rem
+  ldi b, "U"
+  cmp a, b
+  jz dcr_run
+  jmp dcr_error
+dcr_rem:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  jmp dcr_done
+dcr_run:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  ld a, running
+  test a
+  jnz dcr_error
+  ldi a, 38
+  ldi b, run_program
+  ldi c, dcr_done
+  jmp do_call
+dcr_error:
+  ldi a, 1
+  st a, error
+dcr_done:
+  jmp do_return
+
+.bank 53
+; Разобрать LET переменная = ...; parse_pos после LET.
+let_statement:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, ls_after_skip1
+  jmp do_call
+ls_after_skip1:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc ls_have
+  jmp ls_error
+ls_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jc ls_var
+  jmp ls_error
+ls_var:
+  st a, key_char
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, ls_after_skip2
+  jmp do_call
+ls_after_skip2:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc ls_eq_have
+  jmp ls_error
+ls_eq_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "="
+  cmp a, b
+  jz ls_eq_ok
+  jmp ls_error
+ls_eq_ok:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 50
+  ldi b, eval_assignment
+  ldi c, ls_after_eval
+  jmp do_call
+ls_after_eval:
+  jmp do_return
+ls_error:
+  ldi a, 1
+  st a, error
+  jmp do_return
+

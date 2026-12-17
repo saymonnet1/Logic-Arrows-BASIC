@@ -40,11 +40,17 @@ hk_back:
   ldi c, hk_after_action
   jmp do_call
 hk_enter:
-  clr a
-  st a, line_len
-  st a, cursor_pos
-  st a, view_start
-  jmp hk_after_action
+  ldi a, 36
+  ldi b, submit_line
+  ldi c, hk_after_submit
+  jmp do_call
+hk_after_submit:
+  ldi a, 2
+  ldi b, draw_screen
+  ldi c, hk_enter_done
+  jmp do_call
+hk_enter_done:
+  jmp do_return
 hk_after_action:
   ldi a, 7
   ldi b, fix_view

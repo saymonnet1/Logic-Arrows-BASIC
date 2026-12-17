@@ -9,15 +9,11 @@ draw_screen:
 ds_status:
   ldi a, 0x0A
   st a, 0x3C
-  ldi a, 4
-  ldi b, print_hello
-  ldi c, ds_hello
+  ldi a, 12
+  ldi b, draw_output
+  ldi c, ds_output
   jmp do_call
-ds_hello:
-  ldi a, 0x0A
-  st a, 0x3C
-  ldi a, 0x0A
-  st a, 0x3C
+ds_output:
   ldi a, 8
   ldi b, draw_input_line
   ldi c, ds_input
