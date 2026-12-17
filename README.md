@@ -104,20 +104,6 @@ OK F=16256
 - `dev/test_stage1.py` — smoke-тест этапа 1;
 - `dev/test_stage2.py` — smoke-тест этапа 2.
 
-## Сборка и проверка
-
-```bash
-python3 tools/build.py
-python3 tools/build_online.py
-CHUBRIK_EMU_BASE=/workspace/emulator \
-  /workspace/emulator/.venv/bin/python dev/test_stage1.py
-CHUBRIK_EMU_BASE=/workspace/emulator \
-  /workspace/emulator/.venv/bin/python dev/test_stage2.py
-```
-
-Для получения `.arrows` исходник `basic_online.asm` компилируется
-конвертером Chubrik v2 для формата 32 КБ. Готовая дискета лежит в корне.
-
 ## Следующие этапы
 
 1. Ввод и циклы: `INPUT`, `FOR ... NEXT`, `CLS`.
