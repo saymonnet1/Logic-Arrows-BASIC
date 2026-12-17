@@ -97,6 +97,22 @@ def test_boot_and_editor():
     assert indicator(emu) == 0
 
 
+def test_case_auto_uppercase():
+    emu = make_emu()
+    for key in b"print 12":
+        send_key(emu, key)
+    assert rows(emu)[3].rstrip() == "PRINT 12", rows(emu)
+    send_key(emu, 0x0A)
+    assert rows(emu)[1].rstrip() == "12", rows(emu)
+
+    emu = make_emu()
+    for key in b'print "Hi"':
+        send_key(emu, key)
+    assert rows(emu)[3].rstrip() == 'PRINT "Hi"', rows(emu)
+    send_key(emu, 0x0A)
+    assert rows(emu)[1].rstrip() == "Hi", rows(emu)
+
+
 def test_direct_commands():
     emu = make_emu()
     send_line(emu, "PRINT 2+2")
@@ -171,6 +187,7 @@ def test_line_indicator():
 
 def main():
     test_boot_and_editor()
+    test_case_auto_uppercase()
     test_direct_commands()
     test_program_and_list()
     test_errors()

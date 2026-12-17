@@ -205,6 +205,13 @@ hk_after_submit:
 hk_enter_done:
   jmp do_return
 hk_after_action:
+  ; Нормализуем строку сразу при вводе: строчные буквы вне строк
+  ; автоматически становятся заглавными.
+  ldi a, 34
+  ldi b, normalize_line
+  ldi c, hk_after_normalize
+  jmp do_call
+hk_after_normalize:
   ldi a, 7
   ldi b, fix_view
   ldi c, hk_after_view
