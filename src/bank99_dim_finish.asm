@@ -46,3 +46,33 @@ df_error:
   st a, error
 df_done:
   jmp do_return
+
+sec_char db 0
+; Проверить ожидаемый символ (key_char), пропуская пробелы, и съесть его.
+sf_expect_char:
+  ld a, key_char
+  st a, sec_char
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, sec_after_skip
+  jmp do_call
+sec_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jnc sec_error
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ld b, sec_char
+  cmp a, b
+  jnz sec_error
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp do_return
+sec_error:
+  ldi a, 1
+  st a, error
+  jmp do_return

@@ -60,7 +60,7 @@ pf_minus_after:
   ldi c, pf_done
   jmp do_call
 pf_variable:
-  ldi a, 86
+  ldi a, 111
   ldi b, parse_ident
   ldi c, pf_done
   jmp do_call

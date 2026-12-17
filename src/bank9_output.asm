@@ -56,6 +56,7 @@ out_newline:
   ldi b, 11
   cmp a, b
   jc on_blank
+  jz on_done
   ldi a, 9
   ldi b, out_scroll
   ldi c, on_done

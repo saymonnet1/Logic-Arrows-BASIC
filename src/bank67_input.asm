@@ -21,6 +21,9 @@ in_after_target:
   ld a, error
   test a
   jnz in_done
+  ld a, view_start
+  test a
+  jnz in_string
   ldi a, 29
   ldi b, skip_spaces
   ldi c, in_after_skip2
@@ -48,6 +51,24 @@ in_comma:
 in_read_values:
   ldi a, 70
   ldi b, input_read_values
+  ldi c, in_done
+  jmp do_call
+in_string:
+  ld a, key_char
+  ldi b, 1
+  cmp a, b
+  jnz in_error
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, in_string_after_skip
+  jmp do_call
+in_string_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc in_error
+  ldi a, 50
+  ldi b, string_input
   ldi c, in_done
   jmp do_call
 in_error:

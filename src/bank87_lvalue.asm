@@ -54,7 +54,7 @@ la_scalar:
   st a, parse_pos
   ld a, la_var
   st a, key_char
-  ldi a, 103
+  ldi a, 88
   ldi b, assign_scalar
   ldi c, la_after_eval
   jmp do_call

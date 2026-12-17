@@ -5,11 +5,20 @@
 .set_terminal_h 4
 
 ; Общая память: запуск, вызовы между банками, состояние строки ввода.
-; Область BASIC-программ: банки 128..254, стек вызовов — 255.
+; Область BASIC-программ: банки 128..250, строки — 251..254, стек вызовов — 255.
 ; Банк 9 — вывод, банк 10 — переменные, банк 11 — стек выражений.
 STACK_BANK equ 255
 LINE_MAX equ 48
 VIEW_W equ 11
+; Строковые переменные: 4 банка по 8 слотов, слот 16 байт (длина + 15 символов).
+STR_BANK0 equ 251
+STR_BANK1 equ 252
+STR_BANK2 equ 253
+STR_BANK3 equ 254
+STR_BUF_BANK equ 254
+STR_ACC_ADDR equ 0xA0
+STR_TERM_ADDR equ 0xB0
+STR_MAX_LEN equ 15
 jmp main
 
 ; a = целевой банк, b = целевой адрес, c = адрес возврата в банке вызывающего
@@ -65,7 +74,7 @@ portpad db 0,0,0,0,0,0
 ; Буфер текущей строки (максимум 48 символов).
 line_buf db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 
-; Аргументы и заглушки для доступа к банкам 128..254.
+; Аргументы и заглушки для доступа к банкам памяти.
 ; bank_addr — адрес/индекс, bank_val — значение/символ.
 ; Эти же переменные используются как аргументы вспомогательных процедур;
 ; одновременно с доступом к банкам они не заняты.
@@ -101,11 +110,16 @@ main:
   ldi c, main_cleared
   jmp do_call
 main_cleared:
-  ldi a, 96
+  ldi a, 45
   ldi b, array_clear_all
   ldi c, main_arrays_cleared
   jmp do_call
 main_arrays_cleared:
+  ldi a, 96
+  ldi b, str_clear_all
+  ldi c, main_strings_cleared
+  jmp do_call
+main_strings_cleared:
   ldi a, 14
   ldi b, show_line
   ldi c, main_indicator
@@ -453,6 +467,7 @@ out_newline:
   ldi b, 11
   cmp a, b
   jc on_blank
+  jz on_done
   ldi a, 9
   ldi b, out_scroll
   ldi c, on_done
@@ -681,7 +696,7 @@ fn_next:
   ld a, pb_bank
   inc a
   st a, pb_bank
-  ldi b, 255
+  ldi b, 251
   cmp a, b
   jc fn_loop
   ld a, pb_best_bank
@@ -787,7 +802,7 @@ sf_next:
   ld a, sf_bank
   inc a
   st a, sf_bank
-  ldi b, 255
+  ldi b, 251
   cmp a, b
   jc sf_loop
   ld a, sf_free
@@ -797,7 +812,7 @@ sf_next:
   jmp do_return
 
 .bank 16
-; Очистить программную память: банки 128..254, поле длины = 0.
+; Очистить программную память: банки 128..250, поле длины = 0.
 pc_bank db 128
 
 program_clear:
@@ -816,12 +831,12 @@ pc_next:
   ld a, pc_bank
   inc a
   st a, pc_bank
-  ldi b, 255
+  ldi b, 251
   cmp a, b
   jc pc_loop
   ldi a, 0x80
   st a, free_bytes
-  ldi a, 0x3F
+  ldi a, 0x3D
   st a, free_bytes+1
   clr a
   st a, line_no
@@ -1278,7 +1293,7 @@ pf_minus_after:
   ldi c, pf_done
   jmp do_call
 pf_variable:
-  ldi a, 86
+  ldi a, 111
   ldi b, parse_ident
   ldi c, pf_done
   jmp do_call
@@ -1555,38 +1570,85 @@ pp_error:
   jmp do_return
 
 .bank 31
-; Разобрать переменную A..Z. parse_pos указывает на букву.
-parse_variable:
+; CHR$(n): строка из одного символа.
+parse_chr:
   ld a, parse_pos
+  ldi b, 3
+  add a, b
+  ld b, line_len
+  cmp a, b
+  jc chr_have_dollar
+  jmp chr_error
+chr_have_dollar:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
   ldi b, line_buf
   add b, a
   ld a, b
-  ldi b, "a"
+  ldi b, "$"
   cmp a, b
-  jc pv_upper
-  ldi b, 0x20
-  sub a, b
-pv_upper:
-  ldi b, "A"
-  sub a, b
-  ldi b, 26
-  cmp a, b
-  jc pv_ok
-  jmp pv_error
-pv_ok:
-  st a, bank_addr
+  jz chr_name_ok
+  jmp chr_error
+chr_name_ok:
   ld a, parse_pos
-  inc a
+  ldi b, 4
+  add a, b
   st a, parse_pos
-  ldi a, 10
-  ldi b, get_var
-  ldi c, pv_after
+  ldi a, "("
+  st a, key_char
+  ldi a, 99
+  ldi b, sf_expect_char
+  ldi c, chr_after_open
   jmp do_call
-pv_after:
-  jmp do_return
-pv_error:
+chr_after_open:
+  ld a, error
+  test a
+  jnz chr_done
+  ldi a, 51
+  ldi b, sf_num_arg
+  ldi c, chr_after_num
+  jmp do_call
+chr_after_num:
+  ld a, error
+  test a
+  jnz chr_done
+  ldi a, ")"
+  st a, key_char
+  ldi a, 99
+  ldi b, sf_expect_char
+  ldi c, chr_after_close
+  jmp do_call
+chr_after_close:
+  ld a, error
+  test a
+  jnz chr_done
+  ld a, expr_acc+1
+  test a
+  jz chr_ok
+  jmp chr_error
+chr_ok:
+  ldi a, STR_TERM_ADDR
+  st a, bank_addr
+  ldi a, 1
+  st a, bank_val
+  ldi a, STR_BUF_BANK
+  ldi b, bank_write_stub
+  ldi c, chr_after_len
+  jmp do_call
+chr_after_len:
+  ldi a, STR_TERM_ADDR+1
+  st a, bank_addr
+  ld a, expr_acc
+  st a, bank_val
+  ldi a, STR_BUF_BANK
+  ldi b, bank_write_stub
+  ldi c, chr_done
+  jmp do_call
+chr_error:
   ldi a, 1
   st a, error
+chr_done:
   jmp do_return
 
 .bank 32
@@ -1887,8 +1949,8 @@ ex_start db 0
 execute_statement:
   ld a, parse_pos
   st a, ex_start
-  ldi a, 87
-  ldi b, try_assignment
+  ldi a, 50
+  ldi b, try_assignment_all
   ldi c, ex_after_try
   jmp do_call
 ex_after_try:
@@ -1917,10 +1979,43 @@ ex_cls:
   ldi c, ex_done
   jmp do_call
 ex_d:
-  ldi a, 91
-  ldi b, dispatch_d
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jc exd_have
+  jmp exd_error
+exd_have:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "I"
+  cmp a, b
+  jz exd_dim
+  ldi b, "A"
+  cmp a, b
+  jz exd_data
+  jmp exd_error
+exd_dim:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  ldi a, 90
+  ldi b, dim_command
   ldi c, ex_done
   jmp do_call
+exd_data:
+  ld a, parse_pos
+  ldi b, 4
+  add a, b
+  st a, parse_pos
+  jmp ex_done
+exd_error:
+  ldi a, 1
+  st a, error
 ex_done:
   jmp do_return
 
@@ -2036,56 +2131,138 @@ print_item:
   ldi b, 34
   cmp a, b
   jz pitem_string
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jnc pitem_numeric
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jnc pitem_numeric
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "$"
+  cmp a, b
+  jz pitem_string
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "L"
+  cmp a, b
+  jz pitem_maybe_func
+  ldi b, "R"
+  cmp a, b
+  jz pitem_maybe_func
+  ldi b, "M"
+  cmp a, b
+  jz pitem_maybe_func
+  ldi b, "C"
+  cmp a, b
+  jz pitem_maybe_func
+  jmp pitem_numeric
+pitem_maybe_func:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jc pitem_string
+pitem_numeric:
   ldi a, 42
   ldi b, print_expr_item
   ldi c, pitem_done
   jmp do_call
 pitem_string:
   ldi a, 41
-  ldi b, print_string_item
+  ldi b, print_string_expr
   ldi c, pitem_done
   jmp do_call
 pitem_done:
   jmp do_return
 
 .bank 41
-; Вывести строковый литерал; parse_pos указывает на первую кавычку.
-print_string_item:
-  ld a, parse_pos
-  inc a
-  st a, parse_pos
-psi_loop:
-  ld a, parse_pos
-  ld b, line_len
+pse_len db 0
+pse_idx db 0
+; Разобрать строковое выражение и вывести его в терминал.
+print_string_expr:
+  ldi a, 53
+  ldi b, parse_str_expr
+  ldi c, pse_after_expr
+  jmp do_call
+pse_after_expr:
+  ld a, error
+  test a
+  jnz pse_done
+  ldi a, STR_ACC_ADDR
+  st a, bank_addr
+  ldi a, STR_BUF_BANK
+  ldi b, bank_read_stub
+  ldi c, pse_after_len
+  jmp do_call
+pse_after_len:
+  ld a, bank_val
+  st a, pse_len
+  clr a
+  st a, pse_idx
+pse_loop:
+  ld a, pse_idx
+  ld b, pse_len
   cmp a, b
-  jc psi_have
-  jmp psi_error
-psi_have:
-  ld a, parse_pos
-  ldi b, line_buf
-  add b, a
-  ld a, b
-  ldi b, 34
-  cmp a, b
-  jz psi_close
+  jc pse_char
+  jmp pse_done
+pse_char:
+  ld a, pse_idx
+  ldi b, STR_ACC_ADDR+1
+  add a, b
+  st a, bank_addr
+  ldi a, STR_BUF_BANK
+  ldi b, bank_read_stub
+  ldi c, pse_after_read
+  jmp do_call
+pse_after_read:
+  ld a, bank_val
   st a, bank_val
   ldi a, 9
   ldi b, out_char
-  ldi c, psi_after
+  ldi c, pse_after_out
   jmp do_call
-psi_after:
-  ld a, parse_pos
+pse_after_out:
+  ld a, pse_idx
   inc a
-  st a, parse_pos
-  jmp psi_loop
-psi_close:
-  ld a, parse_pos
-  inc a
-  st a, parse_pos
+  st a, pse_idx
+  jmp pse_loop
+pse_done:
   jmp do_return
-psi_error:
+
+; Сохранить введённую строку и проверить, что разобран весь ввод.
+string_input_store:
+  ld a, error
+  test a
+  jnz sis_done
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jnz sis_error
+  ld a, op_char
+  st a, key_char
+  ldi a, 86
+  ldi b, str_acc_to_var
+  ldi c, sis_done
+  jmp do_call
+sis_error:
   ldi a, 1
   st a, error
+sis_done:
   jmp do_return
 
 .bank 42
@@ -2247,7 +2424,7 @@ np_after_clear:
   ldi c, np_after_vars
   jmp do_call
 np_after_vars:
-  ldi a, 96
+  ldi a, 45
   ldi b, array_clear_all
   ldi c, np_after_arrays
   jmp do_call
@@ -2257,12 +2434,66 @@ np_after_arrays:
   ldi c, np_after_read_reset
   jmp do_call
 np_after_read_reset:
+  ldi a, 96
+  ldi b, str_clear_all
+  ldi c, np_after_strings
+  jmp do_call
+np_after_strings:
   ldi a, 9
   ldi b, out_clear
   ldi c, np_done
   jmp do_call
 np_done:
   jmp do_return
+
+ac_var db 0
+ac_bank db 0
+ac_base db 0
+; Сбросить все массивы (при NEW и начальной загрузке).
+array_clear_all:
+  clr a
+  st a, ac_var
+ac_loop:
+  ld a, ac_var
+  ldi b, 26
+  cmp a, b
+  jc ac_have
+  jmp do_return
+ac_have:
+  ld a, ac_var
+  shr a
+  ldi b, 112
+  add a, b
+  st a, ac_bank
+  ld a, ac_var
+  ldi b, 1
+  and a, b
+  test a
+  jz ac_base_zero
+  ldi a, 64
+  st a, ac_base
+  jmp ac_write
+ac_base_zero:
+  clr a
+  st a, ac_base
+ac_write:
+  ld a, ac_base
+  ldi b, 62
+  add a, b
+  ldi b, 0x80
+  add a, b
+  st a, bank_addr
+  clr a
+  st a, bank_val
+  ld a, ac_bank
+  ldi b, bank_write_stub
+  ldi c, ac_after_write
+  jmp do_call
+ac_after_write:
+  ld a, ac_var
+  inc a
+  st a, ac_var
+  jmp ac_loop
 
 .bank 46
 ; Подготовить строку программы: пропустить номер и пробелы после него.
@@ -2480,44 +2711,84 @@ pml_error:
   jmp do_return
 
 .bank 50
-ea_var db 0
-
-; Вычислить правую часть (parse_pos после '='), записать в переменную key_char.
-eval_assignment:
-  ld a, key_char
-  st a, ea_var
-  ldi a, 11
-  ldi b, stack_reset
-  ldi c, ea_after_reset
-  jmp do_call
-ea_after_reset:
-  ldi a, 28
-  ldi b, parse_expr
-  ldi c, ea_after_expr
-  jmp do_call
-ea_after_expr:
-  ld a, error
-  test a
-  jnz ea_done
-  ldi a, 29
-  ldi b, skip_spaces
-  ldi c, ea_after_skip
-  jmp do_call
-ea_after_skip:
+ta_mode db 0
+; Выбрать строковое или числовое присваивание.
+try_assignment_all:
+  clr a
+  st a, ta_mode
+  jmp ta_common
+let_assignment_all:
+  ldi a, 1
+  st a, ta_mode
+ta_common:
   ld a, parse_pos
+  inc a
   ld b, line_len
   cmp a, b
-  jc ea_error
-  ld a, ea_var
-  st a, bank_addr
-  ldi a, 10
-  ldi b, set_var
-  ldi c, ea_done
+  jnc ta_not_string
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jnc ta_not_string
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "$"
+  cmp a, b
+  jnz ta_not_string
+  ldi a, 95
+  ldi b, string_assignment
+  ldi c, ta_done
   jmp do_call
-ea_error:
-  ldi a, 1
-  st a, error
-ea_done:
+ta_not_string:
+  ld a, ta_mode
+  test a
+  jnz ta_let
+  ldi a, 87
+  ldi b, try_assignment
+  ldi c, ta_done
+  jmp do_call
+ta_let:
+  ldi a, 87
+  ldi b, let_assignment
+  ldi c, ta_done
+  jmp do_call
+ta_done:
+  jmp do_return
+
+; Ввод строки для INPUT A$: op_char = индекс переменной.
+string_input:
+  ldi a, 68
+  ldi b, read_string_line
+  ldi c, si_after_read
+  jmp do_call
+si_after_read:
+  ld a, line_len
+  ldi b, line_buf
+  add b, a
+  inc a
+  st a, line_len
+  ldi a, 34
+  st a, b
+  clr a
+  st a, parse_pos
+  ldi a, 53
+  ldi b, parse_str_expr
+  ldi c, si_after_expr
+  jmp do_call
+si_after_expr:
+  ldi a, 41
+  ldi b, string_input_store
+  ldi c, si_done
+  jmp do_call
+si_done:
   jmp do_return
 
 .bank 51
@@ -2547,8 +2818,13 @@ dcl_let:
   ldi b, 3
   add a, b
   st a, parse_pos
-  ldi a, 53
-  ldi b, let_statement
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, dcl_let_skip
+  jmp do_call
+dcl_let_skip:
+  ldi a, 50
+  ldi b, let_assignment_all
   ldi c, dcl_done
   jmp do_call
 dcl_list:
@@ -2569,99 +2845,145 @@ dcl_error:
 dcl_done:
   jmp do_return
 
+; Разобрать числовой аргумент строковой функции.
+sf_num_arg:
+  ldi a, 11
+  ldi b, stack_reset
+  ldi c, sna_after_reset
+  jmp do_call
+sna_after_reset:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, sna_done
+  jmp do_call
+sna_done:
+  jmp do_return
+
 .bank 52
-; Команды на R: REM или RUN.
-dispatch_r:
-  ld a, parse_pos
-  inc a
-  ld b, line_len
-  cmp a, b
-  jc dcr_have
-  jmp dcr_error
-dcr_have:
-  ld a, parse_pos
-  inc a
-  ldi b, line_buf
-  add b, a
-  ld a, b
-  ldi b, "E"
-  cmp a, b
-  jz dcr_e
-  ldi b, "U"
-  cmp a, b
-  jz dcr_run
-  jmp dcr_error
-dcr_e:
-  ld a, parse_pos
-  ldi b, 2
-  add a, b
-  ld b, line_len
-  cmp a, b
-  jc dcr_e_have
-  jmp dcr_error
-dcr_e_have:
-  ld a, parse_pos
-  ldi b, 2
-  add a, b
-  ldi b, line_buf
-  add b, a
-  ld a, b
-  ldi b, "M"
-  cmp a, b
-  jz dcr_rem
-  ldi b, "T"
-  cmp a, b
-  jz dcr_return
-  jmp dcr_error
-dcr_rem:
-  ld a, parse_pos
-  ldi b, 3
-  add a, b
-  st a, parse_pos
-  jmp dcr_done
-dcr_return:
-  ld a, parse_pos
-  ldi b, 6
-  add a, b
-  st a, parse_pos
-  ld a, running
-  test a
-  jz dcr_error
-  ldi a, 54
-  ldi b, gosub_pop
-  ldi c, dcr_done
+sc_src_bank db 0
+sc_src_addr db 0
+sc_dst_bank db 0
+sc_dst_addr db 0
+sc_len db 0
+
+; Копировать строку: key_char=src bank, cursor_pos=src addr,
+; op_char=dst bank, bank_val=dst addr.
+str_copy:
+  ld a, key_char
+  st a, sc_src_bank
+  ld a, cursor_pos
+  st a, sc_src_addr
+  ld a, op_char
+  st a, sc_dst_bank
+  ld a, bank_val
+  st a, sc_dst_addr
+  ld a, sc_src_addr
+  st a, bank_addr
+  ld a, sc_src_bank
+  ldi b, bank_read_stub
+  ldi c, sc_after_len
   jmp do_call
-dcr_run:
-  ld a, parse_pos
-  ldi b, 3
-  add a, b
-  st a, parse_pos
-  ld a, running
-  test a
-  jnz dcr_error
-  ldi a, 38
-  ldi b, run_program
-  ldi c, dcr_done
+sc_after_len:
+  ld a, bank_val
+  st a, sc_len
+  ld a, sc_dst_addr
+  st a, bank_addr
+  ld a, sc_len
+  st a, bank_val
+  ld a, sc_dst_bank
+  ldi b, bank_write_stub
+  ldi c, sc_after_wlen
   jmp do_call
-dcr_error:
-  ldi a, 1
-  st a, error
-dcr_done:
+sc_after_wlen:
+  ld a, sc_len
+  test a
+  jz sc_done
+  ld a, sc_src_addr
+  inc a
+  st a, sc_src_addr
+  ld a, sc_dst_addr
+  inc a
+  st a, sc_dst_addr
+sc_loop:
+  ld a, sc_src_addr
+  st a, bank_addr
+  ld a, sc_src_bank
+  ldi b, bank_read_stub
+  ldi c, sc_after_read
+  jmp do_call
+sc_after_read:
+  ld a, sc_dst_addr
+  st a, bank_addr
+  ld a, sc_dst_bank
+  ldi b, bank_write_stub
+  ldi c, sc_after_write
+  jmp do_call
+sc_after_write:
+  ld a, sc_src_addr
+  inc a
+  st a, sc_src_addr
+  ld a, sc_dst_addr
+  inc a
+  st a, sc_dst_addr
+  ld a, sc_len
+  dec a
+  st a, sc_len
+  jnz sc_loop
+sc_done:
   jmp do_return
 
 .bank 53
-; LET: пропустить пробелы и разобрать lvalue.
-let_statement:
+; Разобрать строковое выражение (сцепление через +) в буфер ACC.
+parse_str_expr:
+  ldi a, STR_ACC_ADDR
+  st a, bank_addr
+  clr a
+  st a, bank_val
+  ldi a, STR_BUF_BANK
+  ldi b, bank_write_stub
+  ldi c, se_after_clear
+  jmp do_call
+se_after_clear:
+se_loop:
+  ldi a, 125
+  ldi b, parse_str_term
+  ldi c, se_after_term
+  jmp do_call
+se_after_term:
+  ld a, error
+  test a
+  jnz se_done
+  ldi a, 103
+  ldi b, str_append_term_to_acc
+  ldi c, se_after_append
+  jmp do_call
+se_after_append:
+  ld a, error
+  test a
+  jnz se_done
   ldi a, 29
   ldi b, skip_spaces
-  ldi c, ls_after_skip
+  ldi c, se_after_skip
   jmp do_call
-ls_after_skip:
-  ldi a, 87
-  ldi b, let_assignment
-  ldi c, ls_done
-  jmp do_call
-ls_done:
+se_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc se_maybe_plus
+  jmp se_done
+se_maybe_plus:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "+"
+  cmp a, b
+  jnz se_done
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp se_loop
+se_done:
   jmp do_return
 
 .bank 54
@@ -3491,6 +3813,9 @@ in_after_target:
   ld a, error
   test a
   jnz in_done
+  ld a, view_start
+  test a
+  jnz in_string
   ldi a, 29
   ldi b, skip_spaces
   ldi c, in_after_skip2
@@ -3518,6 +3843,24 @@ in_comma:
 in_read_values:
   ldi a, 70
   ldi b, input_read_values
+  ldi c, in_done
+  jmp do_call
+in_string:
+  ld a, key_char
+  ldi b, 1
+  cmp a, b
+  jnz in_error
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, in_string_after_skip
+  jmp do_call
+in_string_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc in_error
+  ldi a, 50
+  ldi b, string_input
   ldi c, in_done
   jmp do_call
 in_error:
@@ -3557,6 +3900,21 @@ ril_loop:
   jmp do_call
 ril_done:
   jmp do_return
+
+; Ввод строкового значения: строка начинается с открывающей кавычки,
+; поэтому строчные буквы внутри неё не преобразуются в заглавные.
+read_string_line:
+  ldi a, 34
+  st a, line_buf
+  ldi a, 1
+  st a, line_len
+  st a, cursor_pos
+  clr a
+  st a, view_start
+  ldi a, 2
+  ldi b, draw_screen
+  ldi c, ril_after_draw
+  jmp do_call
 
 .bank 69
 iv_var db 0
@@ -3755,11 +4113,42 @@ int_have:
   jmp int_error
 int_var_ok:
   st a, in_tmp
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jc int_check_dollar
+  jmp int_numeric
+int_check_dollar:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "$"
+  cmp a, b
+  jz int_string
+int_numeric:
+  clr a
+  st a, view_start
   ld a, key_char
   ldi b, 8
   cmp a, b
   jc int_room
   jmp int_error
+int_string:
+  ldi a, 1
+  st a, view_start
+  ld a, in_tmp
+  st a, op_char
+  ld a, key_char
+  inc a
+  st a, key_char
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  st a, parse_pos
+  jmp do_return
 int_room:
   ld a, key_char
   ldi b, 0x80
@@ -4401,51 +4790,83 @@ clf_next_have3:
   jmp do_return
 
 .bank 86
-; Определить: переменная/массив (банк 97) или функция (банк 89).
-parse_ident:
-  ld a, parse_pos
-  ldi b, line_buf
+sl_bank db 0
+sl_addr db 0
+sl_banks db 251,252,253,254
+sv_var db 0
+sv_dir db 0
+
+; Вычислить банк и адрес слота строковой переменной (key_char = 0..31).
+str_var_loc:
+  ld a, key_char
+  shr a
+  shr a
+  shr a
+  ldi b, sl_banks
   add b, a
   ld a, b
-  ldi b, "A"
-  sub a, b
-  ldi b, 26
-  cmp a, b
-  jc idf_first_ok
-  jmp idf_error
-idf_first_ok:
-  ld a, parse_pos
-  inc a
-  ld b, line_len
-  cmp a, b
-  jc idf_check_next
-  jmp idf_variable
-idf_check_next:
-  ld a, parse_pos
-  inc a
-  ldi b, line_buf
-  add b, a
-  ld a, b
-  ldi b, "A"
-  sub a, b
-  ldi b, 26
-  cmp a, b
-  jc idf_function
-  jmp idf_variable
-idf_function:
-  ldi a, 89
-  ldi b, parse_function
-  ldi c, idf_done
-  jmp do_call
-idf_variable:
-  ldi a, 97
-  ldi b, parse_scalar_or_array
-  ldi c, idf_done
-  jmp do_call
-idf_error:
+  st a, sl_bank
+  ld a, key_char
+  ldi b, 7
+  and a, b
+  shl a
+  shl a
+  shl a
+  shl a
+  ldi b, 0x80
+  add a, b
+  st a, sl_addr
+  jmp do_return
+
+; Переменная -> буфер TERM (key_char = индекс переменной).
+str_var_to_term:
+  ld a, key_char
+  st a, sv_var
+  clr a
+  st a, sv_dir
+  jmp sv_common
+
+; Буфер ACC -> переменная (key_char = индекс переменной).
+str_acc_to_var:
+  ld a, key_char
+  st a, sv_var
   ldi a, 1
-  st a, error
-idf_done:
+  st a, sv_dir
+sv_common:
+  ld a, sv_var
+  st a, key_char
+  ldi a, 86
+  ldi b, str_var_loc
+  ldi c, sv_after_loc
+  jmp do_call
+sv_after_loc:
+  ld a, sv_dir
+  test a
+  jnz sv_to_var
+  ld a, sl_bank
+  st a, key_char
+  ld a, sl_addr
+  st a, cursor_pos
+  ldi a, STR_BUF_BANK
+  st a, op_char
+  ldi a, STR_TERM_ADDR
+  st a, bank_val
+  jmp sv_do_copy
+sv_to_var:
+  ldi a, STR_BUF_BANK
+  st a, key_char
+  ldi a, STR_ACC_ADDR
+  st a, cursor_pos
+  ld a, sl_bank
+  st a, op_char
+  ld a, sl_addr
+  st a, bank_val
+sv_do_copy:
+  ldi a, 52
+  ldi b, str_copy
+  ldi c, sv_done
+  jmp do_call
+sv_done:
   jmp do_return
 
 .bank 87
@@ -4504,7 +4925,7 @@ la_scalar:
   st a, parse_pos
   ld a, la_var
   st a, key_char
-  ldi a, 103
+  ldi a, 88
   ldi b, assign_scalar
   ldi c, la_after_eval
   jmp do_call
@@ -4593,6 +5014,19 @@ eav_error:
   ldi a, 1
   st a, error
 eav_done:
+  jmp do_return
+
+; Присвоить RHS скалярной переменной (key_char — буква).
+assign_scalar:
+  clr a
+  st a, view_start
+  st a, cursor_pos
+  st a, bank_val
+  ldi a, 88
+  ldi b, eval_assignment_value
+  ldi c, asc88_done
+  jmp do_call
+asc88_done:
   jmp do_return
 
 .bank 89
@@ -4752,47 +5186,55 @@ dm_done:
   jmp do_return
 
 .bank 91
-; Команды на D: DIM и DATA.
-dispatch_d:
+; Выбор строковой функции по первой букве имени.
+parse_string_function:
   ld a, parse_pos
-  inc a
-  ld b, line_len
-  cmp a, b
-  jc dd_have
-  jmp dd_error
-dd_have:
-  ld a, parse_pos
-  inc a
   ldi b, line_buf
   add b, a
   ld a, b
-  ldi b, "I"
+  ldi b, "L"
   cmp a, b
-  jz dd_dim
-  ldi b, "A"
+  jz sf_left
+  ldi b, "R"
   cmp a, b
-  jz dd_data
-  jmp dd_error
-dd_dim:
-  ld a, parse_pos
-  ldi b, 3
-  add a, b
-  st a, parse_pos
-  ldi a, 90
-  ldi b, dim_command
-  ldi c, dd_done
-  jmp do_call
-dd_data:
-  ; DATA при обычном выполнении ничего не делает.
-  ld a, parse_pos
-  ldi b, 4
-  add a, b
-  st a, parse_pos
-  jmp dd_done
-dd_error:
+  jz sf_right
+  ldi b, "M"
+  cmp a, b
+  jz sf_mid
+  ldi b, "C"
+  cmp a, b
+  jz sf_chr
   ldi a, 1
   st a, error
-dd_done:
+  jmp do_return
+sf_left:
+  ldi a, 127
+  ldi b, parse_left
+  ldi c, sf_done
+  jmp do_call
+sf_right:
+  ldi a, 91
+  ldi b, parse_right
+  ldi c, sf_done
+  jmp do_call
+sf_mid:
+  ldi a, 91
+  ldi b, parse_mid
+  ldi c, sf_done
+  jmp do_call
+sf_chr:
+  ldi a, 31
+  ldi b, parse_chr
+  ldi c, sf_done
+  jmp do_call
+sf_done:
+  jmp do_return
+
+; Временные заглушки оставшихся строковых функций.
+parse_right:
+parse_mid:
+  ldi a, 1
+  st a, error
   jmp do_return
 
 .bank 92
@@ -5031,93 +5473,162 @@ ad_error:
   jmp do_return
 
 .bank 95
-; Встроенные функции: ABS, INT, SGN.
-fn_abs:
-  ld a, expr_acc+1
-  test a
-  jns fn_abs_done
-  ldi a, 20
-  ldi b, math_neg
-  ldi c, fn_abs_done
+sasg_var db 0
+; Присвоить строковое выражение переменной A$..Z$.
+string_assignment:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  st a, sasg_var
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  st a, parse_pos
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, sasg_after_skip1
   jmp do_call
-fn_abs_done:
-  jmp do_return
-fn_int:
-  jmp do_return
-fn_sgn:
-  ld a, expr_acc+1
+sasg_after_skip1:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc sasg_have_eq
+  jmp sasg_error
+sasg_have_eq:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "="
+  cmp a, b
+  jz sasg_eq_ok
+  jmp sasg_error
+sasg_eq_ok:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 53
+  ldi b, parse_str_expr
+  ldi c, sasg_after_expr
+  jmp do_call
+sasg_after_expr:
+  ld a, error
   test a
-  jns fn_sgn_nonneg
-  ldi a, 0xFF
-  st a, expr_acc
-  st a, expr_acc+1
-  jmp do_return
-fn_sgn_nonneg:
-  ld a, expr_acc
-  ld b, expr_acc+1
-  or a, b
-  test a
-  jz fn_sgn_zero
+  jnz sasg_done
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, sasg_after_skip2
+  jmp do_call
+sasg_after_skip2:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc sasg_error
+  ld a, sasg_var
+  st a, key_char
+  ldi a, 86
+  ldi b, str_acc_to_var
+  ldi c, sasg_done
+  jmp do_call
+sasg_error:
   ldi a, 1
-  st a, expr_acc
-  clr a
-  st a, expr_acc+1
-  jmp do_return
-fn_sgn_zero:
-  clr a
-  st a, expr_acc
-  st a, expr_acc+1
+  st a, error
+sasg_done:
+  ldi a, 1
+  st a, op_char
   jmp do_return
 
 .bank 96
-ac_var db 0
-ac_bank db 0
-ac_base db 0
-; Сбросить все массивы (при NEW и начальной загрузке).
-array_clear_all:
+sca_var db 0
+sca_bank db 0
+sca_addr db 0
+sca_banks db 251,252,253,254
+; Сбросить все строковые переменные и буферы (длины = 0).
+str_clear_all:
   clr a
-  st a, ac_var
-ac_loop:
-  ld a, ac_var
-  ldi b, 26
+  st a, sca_var
+sca_loop:
+  ld a, sca_var
+  ldi b, 32
   cmp a, b
-  jc ac_have
+  jc sca_have
   jmp do_return
-ac_have:
-  ld a, ac_var
+sca_have:
+  ld a, sca_var
   shr a
-  ldi b, 112
-  add a, b
-  st a, ac_bank
-  ld a, ac_var
-  ldi b, 1
+  shr a
+  shr a
+  ldi b, sca_banks
+  add b, a
+  ld a, b
+  st a, sca_bank
+  ld a, sca_var
+  ldi b, 7
   and a, b
-  test a
-  jz ac_base_zero
-  ldi a, 64
-  st a, ac_base
-  jmp ac_write
-ac_base_zero:
-  clr a
-  st a, ac_base
-ac_write:
-  ld a, ac_base
-  ldi b, 62
-  add a, b
+  shl a
+  shl a
+  shl a
+  shl a
   ldi b, 0x80
   add a, b
+  st a, sca_addr
   st a, bank_addr
   clr a
   st a, bank_val
-  ld a, ac_bank
+  ld a, sca_bank
   ldi b, bank_write_stub
-  ldi c, ac_after_write
+  ldi c, sca_after
   jmp do_call
-ac_after_write:
-  ld a, ac_var
+sca_after:
+  ld a, sca_var
   inc a
-  st a, ac_var
-  jmp ac_loop
+  st a, sca_var
+  jmp sca_loop
+
+; Префикс LEFT$: имя, '(', строковый аргумент.
+left_prefix:
+  ld a, parse_pos
+  ldi b, 4
+  add a, b
+  ld b, line_len
+  cmp a, b
+  jnc lpf_error
+  ld a, parse_pos
+  ldi b, 4
+  add a, b
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "$"
+  cmp a, b
+  jnz lpf_error
+  ld a, parse_pos
+  ldi b, 5
+  add a, b
+  st a, parse_pos
+  ldi a, "("
+  st a, key_char
+  ldi a, 99
+  ldi b, sf_expect_char
+  ldi c, lpf_after_open
+  jmp do_call
+lpf_after_open:
+  ld a, error
+  test a
+  jnz lpf_done
+  ldi a, 125
+  ldi b, parse_str_term
+  ldi c, lpf_done
+  jmp do_call
+lpf_error:
+  ldi a, 1
+  st a, error
+lpf_done:
+  jmp do_return
+
 
 .bank 97
 idv_var db 0
@@ -5307,6 +5818,36 @@ df_error:
 df_done:
   jmp do_return
 
+sec_char db 0
+; Проверить ожидаемый символ (key_char), пропуская пробелы, и съесть его.
+sf_expect_char:
+  ld a, key_char
+  st a, sec_char
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, sec_after_skip
+  jmp do_call
+sec_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jnc sec_error
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ld b, sec_char
+  cmp a, b
+  jnz sec_error
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp do_return
+sec_error:
+  ldi a, 1
+  st a, error
+  jmp do_return
+
 .bank 100
 fx_sp db 0
 fx_stack db 0,0,0,0,0,0,0,0
@@ -5352,17 +5893,17 @@ fx_after_arg:
   jz fx_sgn
   jmp fx_sqr
 fx_abs:
-  ldi a, 95
+  ldi a, 104
   ldi b, fn_abs
   ldi c, fx_done
   jmp do_call
 fx_int:
-  ldi a, 95
+  ldi a, 104
   ldi b, fn_int
   ldi c, fx_done
   jmp do_call
 fx_sgn:
-  ldi a, 95
+  ldi a, 104
   ldi b, fn_sgn
   ldi c, fx_done
   jmp do_call
@@ -5512,17 +6053,83 @@ ar_done:
   jmp do_return
 
 .bank 103
-; Присвоить RHS скалярной переменной (key_char — буква).
-assign_scalar:
-  clr a
-  st a, view_start
-  st a, cursor_pos
-  st a, bank_val
-  ldi a, 88
-  ldi b, eval_assignment_value
-  ldi c, asc_done
+sa_len1 db 0
+sa_len2 db 0
+sa_src db 0
+sa_dst db 0
+; ACC = ACC + TERM; при переполнении — ошибка.
+str_append_term_to_acc:
+  ldi a, STR_ACC_ADDR
+  st a, bank_addr
+  ldi a, STR_BUF_BANK
+  ldi b, bank_read_stub
+  ldi c, sa_after_len1
   jmp do_call
-asc_done:
+sa_after_len1:
+  ld a, bank_val
+  st a, sa_len1
+  ldi a, STR_TERM_ADDR
+  st a, bank_addr
+  ldi a, STR_BUF_BANK
+  ldi b, bank_read_stub
+  ldi c, sa_after_len2
+  jmp do_call
+sa_after_len2:
+  ld a, bank_val
+  st a, sa_len2
+  ld a, sa_len1
+  ld b, sa_len2
+  add a, b
+  ldi b, 16
+  cmp a, b
+  jnc sa_error
+  st a, bank_val
+  ldi a, STR_ACC_ADDR
+  st a, bank_addr
+  ldi a, STR_BUF_BANK
+  ldi b, bank_write_stub
+  ldi c, sa_after_wlen
+  jmp do_call
+sa_after_wlen:
+  ld a, sa_len2
+  test a
+  jz sa_done
+  ldi a, STR_TERM_ADDR+1
+  st a, sa_src
+  ld a, sa_len1
+  ldi b, STR_ACC_ADDR+1
+  add a, b
+  st a, sa_dst
+sa_loop:
+  ld a, sa_src
+  st a, bank_addr
+  ldi a, STR_BUF_BANK
+  ldi b, bank_read_stub
+  ldi c, sa_after_read
+  jmp do_call
+sa_after_read:
+  ld a, sa_dst
+  st a, bank_addr
+  ldi a, STR_BUF_BANK
+  ldi b, bank_write_stub
+  ldi c, sa_after_write
+  jmp do_call
+sa_after_write:
+  ld a, sa_src
+  inc a
+  st a, sa_src
+  ld a, sa_dst
+  inc a
+  st a, sa_dst
+  ld a, sa_len2
+  dec a
+  st a, sa_len2
+  jnz sa_loop
+  jmp sa_done
+sa_error:
+  ldi a, 1
+  st a, error
+sa_done:
   jmp do_return
 
 .bank 104
@@ -5557,6 +6164,44 @@ fa_error:
   ldi a, 1
   st a, error
 fa_done:
+  jmp do_return
+
+; Встроенные функции: ABS, INT, SGN.
+fn_abs:
+  ld a, expr_acc+1
+  test a
+  jns fn_abs_done
+  ldi a, 20
+  ldi b, math_neg
+  ldi c, fn_abs_done
+  jmp do_call
+fn_abs_done:
+  jmp do_return
+fn_int:
+  jmp do_return
+fn_sgn:
+  ld a, expr_acc+1
+  test a
+  jns fn_sgn_nonneg
+  ldi a, 0xFF
+  st a, expr_acc
+  st a, expr_acc+1
+  jmp do_return
+fn_sgn_nonneg:
+  ld a, expr_acc
+  ld b, expr_acc+1
+  or a, b
+  test a
+  jz fn_sgn_zero
+  ldi a, 1
+  st a, expr_acc
+  clr a
+  st a, expr_acc+1
+  jmp do_return
+fn_sgn_zero:
+  clr a
+  st a, expr_acc
+  st a, expr_acc+1
   jmp do_return
 
 .bank 105
@@ -5980,11 +6625,7 @@ dispatch_r2:
   inc a
   ld b, line_len
   cmp a, b
-  jc dr_have
-  jmp dr_error
-dr_have:
-  ld a, parse_pos
-  inc a
+  jnc dr_error
   ldi b, line_buf
   add b, a
   ld a, b
@@ -6016,4 +6657,283 @@ dr_error:
   ldi a, 1
   st a, error
 dr_done:
+  jmp do_return
+
+; Определить: переменная/массив (банк 97) или функция (банк 89).
+parse_ident:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jnc idf_error
+idf_first_ok:
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jnc idf_variable
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jnc idf_variable
+idf_function:
+  ldi a, 89
+  ldi b, parse_function
+  ldi c, idf_done
+  jmp do_call
+idf_variable:
+  ldi a, 97
+  ldi b, parse_scalar_or_array
+  ldi c, idf_done
+  jmp do_call
+idf_error:
+  ldi a, 1
+  st a, error
+idf_done:
+  jmp do_return
+
+.bank 125
+; Разобрать один строковый терм в буфер TERM.
+parse_str_term:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, st_after_skip
+  jmp do_call
+st_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc st_have
+  jmp st_error
+st_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 34
+  cmp a, b
+  jz st_literal
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jc st_letter
+  jmp st_error
+st_literal:
+  ldi a, 126
+  ldi b, parse_str_literal_term
+  ldi c, st_done
+  jmp do_call
+st_letter:
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jc st_have_next
+  jmp st_error
+st_have_next:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "$"
+  cmp a, b
+  jz st_var
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jc st_function
+  jmp st_error
+st_var:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  st a, key_char
+  ldi a, 86
+  ldi b, str_var_to_term
+  ldi c, st_after_var
+  jmp do_call
+st_after_var:
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  st a, parse_pos
+  jmp st_done
+st_function:
+  ldi a, 91
+  ldi b, parse_string_function
+  ldi c, st_done
+  jmp do_call
+st_error:
+  ldi a, 1
+  st a, error
+st_done:
+  jmp do_return
+
+.bank 126
+lit_len db 0
+lit_dst db 0
+; Строковый литерал в TERM; parse_pos указывает на кавычку.
+parse_str_literal_term:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  clr a
+  st a, lit_len
+  ldi a, STR_TERM_ADDR+1
+  st a, lit_dst
+lit_loop:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc lit_have
+  jmp lit_error
+lit_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 34
+  cmp a, b
+  jz lit_close
+  ld a, lit_len
+  ldi b, 15
+  cmp a, b
+  jc lit_store
+  jmp lit_error
+lit_store:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  st a, bank_val
+  ld a, lit_dst
+  st a, bank_addr
+  ldi a, STR_BUF_BANK
+  ldi b, bank_write_stub
+  ldi c, lit_after_write
+  jmp do_call
+lit_after_write:
+  ld a, lit_len
+  inc a
+  st a, lit_len
+  ld a, lit_dst
+  inc a
+  st a, lit_dst
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp lit_loop
+lit_close:
+  ldi a, STR_TERM_ADDR
+  st a, bank_addr
+  ld a, lit_len
+  st a, bank_val
+  ldi a, STR_BUF_BANK
+  ldi b, bank_write_stub
+  ldi c, lit_after_len
+  jmp do_call
+lit_after_len:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp do_return
+lit_error:
+  ldi a, 1
+  st a, error
+  jmp do_return
+
+.bank 127
+lf_len db 0
+lf_count db 0
+; LEFT$(s,n): префикс разбирается в банке 91, здесь — аргументы и результат.
+parse_left:
+  ldi a, 96
+  ldi b, left_prefix
+  ldi c, lf_after_prefix
+  jmp do_call
+lf_after_prefix:
+  ld a, error
+  test a
+  jnz lf_done
+  ldi a, ","
+  st a, key_char
+  ldi a, 99
+  ldi b, sf_expect_char
+  ldi c, lf_after_comma
+  jmp do_call
+lf_after_comma:
+  ld a, error
+  test a
+  jnz lf_done
+  ldi a, 51
+  ldi b, sf_num_arg
+  ldi c, lf_after_num
+  jmp do_call
+lf_after_num:
+  ld a, error
+  test a
+  jnz lf_done
+  ldi a, ")"
+  st a, key_char
+  ldi a, 99
+  ldi b, sf_expect_char
+  ldi c, lf_after_close
+  jmp do_call
+lf_after_close:
+  ld a, error
+  test a
+  jnz lf_done
+  ldi a, STR_TERM_ADDR
+  st a, bank_addr
+  ldi a, STR_BUF_BANK
+  ldi b, bank_read_stub
+  ldi c, lf_after_len
+  jmp do_call
+lf_after_len:
+  ld a, bank_val
+  st a, lf_len
+  ld a, expr_acc+1
+  test a
+  jns lf_nonneg
+  clr a
+  st a, lf_count
+  jmp lf_write_len
+lf_nonneg:
+  test a
+  jnz lf_whole
+  ld a, expr_acc
+  ld b, lf_len
+  cmp a, b
+  jc lf_use_low
+  jmp lf_whole
+lf_use_low:
+  st a, lf_count
+  jmp lf_write_len
+lf_whole:
+  ld a, lf_len
+  st a, lf_count
+lf_write_len:
+  ldi a, STR_TERM_ADDR
+  st a, bank_addr
+  ld a, lf_count
+  st a, bank_val
+  ldi a, STR_BUF_BANK
+  ldi b, bank_write_stub
+  ldi c, lf_done
+  jmp do_call
+lf_done:
   jmp do_return

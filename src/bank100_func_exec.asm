@@ -43,17 +43,17 @@ fx_after_arg:
   jz fx_sgn
   jmp fx_sqr
 fx_abs:
-  ldi a, 95
+  ldi a, 104
   ldi b, fn_abs
   ldi c, fx_done
   jmp do_call
 fx_int:
-  ldi a, 95
+  ldi a, 104
   ldi b, fn_int
   ldi c, fx_done
   jmp do_call
 fx_sgn:
-  ldi a, 95
+  ldi a, 104
   ldi b, fn_sgn
   ldi c, fx_done
   jmp do_call

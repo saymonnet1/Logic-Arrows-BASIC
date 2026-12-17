@@ -77,7 +77,7 @@ def indicator(emu):
 def test_boot_and_editor():
     emu = make_emu()
     assert rows(emu) == [
-        "OK F=16256  ",
+        "OK F=15744  ",
         "            ",
         "            ",
         "            ",
@@ -131,9 +131,9 @@ def test_direct_commands():
 def test_program_and_list():
     emu = make_emu()
     send_line(emu, "10 LET A=1")
-    assert rows(emu)[0] == "OK F=16128  "
+    assert rows(emu)[0] == "OK F=15616  "
     send_line(emu, "20 PRINT A")
-    assert rows(emu)[0] == "OK F=16000  "
+    assert rows(emu)[0] == "OK F=15488  "
 
     send_line(emu, "RUN")
     assert rows(emu)[1] == "1           "
@@ -144,13 +144,13 @@ def test_program_and_list():
     assert rows(emu)[2] == "20 PRINT A  "
 
     send_line(emu, "10")
-    assert rows(emu)[0] == "OK F=16128  "
+    assert rows(emu)[0] == "OK F=15616  "
     send_line(emu, "LIST")
     assert rows(emu)[1] == "20 PRINT A  "
     assert rows(emu)[2] == "            "
 
     send_line(emu, "NEW")
-    assert rows(emu)[0] == "OK F=16256  "
+    assert rows(emu)[0] == "OK F=15744  "
     assert rows(emu)[1] == "            "
     send_line(emu, "PRINT A")
     assert rows(emu)[1] == "0           "

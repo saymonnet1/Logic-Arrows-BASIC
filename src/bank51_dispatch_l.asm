@@ -25,8 +25,13 @@ dcl_let:
   ldi b, 3
   add a, b
   st a, parse_pos
-  ldi a, 53
-  ldi b, let_statement
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, dcl_let_skip
+  jmp do_call
+dcl_let_skip:
+  ldi a, 50
+  ldi b, let_assignment_all
   ldi c, dcl_done
   jmp do_call
 dcl_list:
@@ -45,4 +50,18 @@ dcl_error:
   ldi a, 1
   st a, error
 dcl_done:
+  jmp do_return
+
+; Разобрать числовой аргумент строковой функции.
+sf_num_arg:
+  ldi a, 11
+  ldi b, stack_reset
+  ldi c, sna_after_reset
+  jmp do_call
+sna_after_reset:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, sna_done
+  jmp do_call
+sna_done:
   jmp do_return

@@ -1,5 +1,5 @@
 .bank 16
-; Очистить программную память: банки 128..254, поле длины = 0.
+; Очистить программную память: банки 128..250, поле длины = 0.
 pc_bank db 128
 
 program_clear:
@@ -18,12 +18,12 @@ pc_next:
   ld a, pc_bank
   inc a
   st a, pc_bank
-  ldi b, 255
+  ldi b, 251
   cmp a, b
   jc pc_loop
   ldi a, 0x80
   st a, free_bytes
-  ldi a, 0x3F
+  ldi a, 0x3D
   st a, free_bytes+1
   clr a
   st a, line_no

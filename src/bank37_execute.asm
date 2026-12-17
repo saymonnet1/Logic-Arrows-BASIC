@@ -4,8 +4,8 @@ ex_start db 0
 execute_statement:
   ld a, parse_pos
   st a, ex_start
-  ldi a, 87
-  ldi b, try_assignment
+  ldi a, 50
+  ldi b, try_assignment_all
   ldi c, ex_after_try
   jmp do_call
 ex_after_try:
@@ -34,9 +34,42 @@ ex_cls:
   ldi c, ex_done
   jmp do_call
 ex_d:
-  ldi a, 91
-  ldi b, dispatch_d
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jc exd_have
+  jmp exd_error
+exd_have:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "I"
+  cmp a, b
+  jz exd_dim
+  ldi b, "A"
+  cmp a, b
+  jz exd_data
+  jmp exd_error
+exd_dim:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  ldi a, 90
+  ldi b, dim_command
   ldi c, ex_done
   jmp do_call
+exd_data:
+  ld a, parse_pos
+  ldi b, 4
+  add a, b
+  st a, parse_pos
+  jmp ex_done
+exd_error:
+  ldi a, 1
+  st a, error
 ex_done:
   jmp do_return

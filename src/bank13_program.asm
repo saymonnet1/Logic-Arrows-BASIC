@@ -61,7 +61,7 @@ fn_next:
   ld a, pb_bank
   inc a
   st a, pb_bank
-  ldi b, 255
+  ldi b, 251
   cmp a, b
   jc fn_loop
   ld a, pb_best_bank

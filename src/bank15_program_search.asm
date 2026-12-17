@@ -46,7 +46,7 @@ sf_next:
   ld a, sf_bank
   inc a
   st a, sf_bank
-  ldi b, 255
+  ldi b, 251
   cmp a, b
   jc sf_loop
   ld a, sf_free

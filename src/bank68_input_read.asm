@@ -29,3 +29,18 @@ ril_loop:
   jmp do_call
 ril_done:
   jmp do_return
+
+; Ввод строкового значения: строка начинается с открывающей кавычки,
+; поэтому строчные буквы внутри неё не преобразуются в заглавные.
+read_string_line:
+  ldi a, 34
+  st a, line_buf
+  ldi a, 1
+  st a, line_len
+  st a, cursor_pos
+  clr a
+  st a, view_start
+  ldi a, 2
+  ldi b, draw_screen
+  ldi c, ril_after_draw
+  jmp do_call
