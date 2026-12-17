@@ -1,4 +1,4 @@
-.bank 48
+.bank 60
 ; Диспетчер команд по первой букве (после нормализации).
 dispatch_command:
   ld a, parse_pos
@@ -7,7 +7,7 @@ dispatch_command:
   ld a, b
   ldi b, "P"
   cmp a, b
-  jz dc_print
+  jz dc_p
   ldi b, "L"
   cmp a, b
   jz dc_l
@@ -16,18 +16,23 @@ dispatch_command:
   jz dc_r
   ldi b, "E"
   cmp a, b
-  jz dc_end
+  jz dc_e
   ldi b, "N"
   cmp a, b
-  jz dc_new
+  jz dc_n
+  ldi b, "G"
+  cmp a, b
+  jz dc_g
+  ldi b, "I"
+  cmp a, b
+  jz dc_i
+  ldi b, "S"
+  cmp a, b
+  jz dc_s
   jmp dc_error
-dc_print:
-  ld a, parse_pos
-  ldi b, 5
-  add a, b
-  st a, parse_pos
-  ldi a, 40
-  ldi b, do_print
+dc_p:
+  ldi a, 61
+  ldi b, cmd_print
   ldi c, dc_done
   jmp do_call
 dc_l:
@@ -40,24 +45,29 @@ dc_r:
   ldi b, dispatch_r
   ldi c, dc_done
   jmp do_call
-dc_end:
-  ld a, parse_pos
-  ldi b, 3
-  add a, b
-  st a, parse_pos
-  clr a
-  st a, running
-  jmp dc_done
-dc_new:
-  ld a, parse_pos
-  ldi b, 3
-  add a, b
-  st a, parse_pos
-  ld a, running
-  test a
-  jnz dc_error
-  ldi a, 45
-  ldi b, new_program
+dc_e:
+  ldi a, 61
+  ldi b, cmd_end
+  ldi c, dc_done
+  jmp do_call
+dc_n:
+  ldi a, 61
+  ldi b, cmd_new
+  ldi c, dc_done
+  jmp do_call
+dc_g:
+  ldi a, 62
+  ldi b, dispatch_g
+  ldi c, dc_done
+  jmp do_call
+dc_i:
+  ldi a, 63
+  ldi b, if_statement
+  ldi c, dc_done
+  jmp do_call
+dc_s:
+  ldi a, 61
+  ldi b, cmd_stop
   ldi c, dc_done
   jmp do_call
 dc_error:

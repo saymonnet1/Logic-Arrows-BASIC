@@ -1922,7 +1922,7 @@ ex_restore_dispatch:
   ld a, ex_start
   st a, parse_pos
 ex_dispatch:
-  ldi a, 48
+  ldi a, 60
   ldi b, dispatch_command
   ldi c, ex_done
   jmp do_call
@@ -1938,6 +1938,11 @@ run_program:
   st a, line_no+1
   ldi a, 1
   st a, running
+  ldi a, 54
+  ldi b, gosub_clear
+  ldi c, rp_after_gosub_clear
+  jmp do_call
+rp_after_gosub_clear:
 rp_loop:
   ldi a, 47
   ldi b, run_one_line
@@ -2300,73 +2305,7 @@ rou_done:
   jmp do_return
 
 .bank BASIC_BANK_48
-; Диспетчер команд по первой букве (после нормализации).
-dispatch_command:
-  ld a, parse_pos
-  ldi b, line_buf
-  add b, a
-  ld a, b
-  ldi b, "P"
-  cmp a, b
-  jz dc_print
-  ldi b, "L"
-  cmp a, b
-  jz dc_l
-  ldi b, "R"
-  cmp a, b
-  jz dc_r
-  ldi b, "E"
-  cmp a, b
-  jz dc_end
-  ldi b, "N"
-  cmp a, b
-  jz dc_new
-  jmp dc_error
-dc_print:
-  ld a, parse_pos
-  ldi b, 5
-  add a, b
-  st a, parse_pos
-  ldi a, 40
-  ldi b, do_print
-  ldi c, dc_done
-  jmp do_call
-dc_l:
-  ldi a, 51
-  ldi b, dispatch_l
-  ldi c, dc_done
-  jmp do_call
-dc_r:
-  ldi a, 52
-  ldi b, dispatch_r
-  ldi c, dc_done
-  jmp do_call
-dc_end:
-  ld a, parse_pos
-  ldi b, 3
-  add a, b
-  st a, parse_pos
-  clr a
-  st a, running
-  jmp dc_done
-dc_new:
-  ld a, parse_pos
-  ldi b, 3
-  add a, b
-  st a, parse_pos
-  ld a, running
-  test a
-  jnz dc_error
-  ldi a, 45
-  ldi b, new_program
-  ldi c, dc_done
-  jmp do_call
-dc_error:
-  ldi a, 1
-  st a, error
-dc_done:
-  jmp do_return
-
+BASIC_DUMMY_48 db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 .bank BASIC_BANK_49
 ; Цикл PRINT: элементы, разделители, перевод строки.
 print_loop:
@@ -2558,10 +2497,32 @@ dcr_have:
   ld a, b
   ldi b, "E"
   cmp a, b
-  jz dcr_rem
+  jz dcr_e
   ldi b, "U"
   cmp a, b
   jz dcr_run
+  jmp dcr_error
+dcr_e:
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  ld b, line_len
+  cmp a, b
+  jc dcr_e_have
+  jmp dcr_error
+dcr_e_have:
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "M"
+  cmp a, b
+  jz dcr_rem
+  ldi b, "T"
+  cmp a, b
+  jz dcr_return
   jmp dcr_error
 dcr_rem:
   ld a, parse_pos
@@ -2569,6 +2530,18 @@ dcr_rem:
   add a, b
   st a, parse_pos
   jmp dcr_done
+dcr_return:
+  ld a, parse_pos
+  ldi b, 6
+  add a, b
+  st a, parse_pos
+  ld a, running
+  test a
+  jz dcr_error
+  ldi a, 54
+  ldi b, gosub_pop
+  ldi c, dcr_done
+  jmp do_call
 dcr_run:
   ld a, parse_pos
   ldi b, 3
@@ -2650,3 +2623,753 @@ ls_error:
   st a, error
   jmp do_return
 
+
+.bank BASIC_BANK_54
+; Стек для GOSUB/RETURN: до 16 адресов возврата (номера строк).
+gs_stack db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+gs_sp db 0
+
+gosub_push:
+  ld a, gs_sp
+  ldi b, 16
+  cmp a, b
+  jc gs_push_ok
+  ldi a, 1
+  st a, error
+  jmp do_return
+gs_push_ok:
+  ld a, gs_sp
+  shl a
+  ldi b, gs_stack
+  add b, a
+  ld a, line_no
+  st a, b
+  inc b
+  ld a, line_no+1
+  st a, b
+  ld a, gs_sp
+  inc a
+  st a, gs_sp
+  jmp do_return
+
+gosub_pop:
+  ld a, gs_sp
+  test a
+  jnz gs_pop_ok
+  ldi a, 1
+  st a, error
+  jmp do_return
+gs_pop_ok:
+  dec a
+  st a, gs_sp
+  shl a
+  ldi b, gs_stack
+  add b, a
+  ld a, b
+  st a, line_no
+  inc b
+  ld a, b
+  st a, line_no+1
+  jmp do_return
+
+gosub_clear:
+  clr a
+  st a, gs_sp
+  jmp do_return
+
+.bank BASIC_BANK_55
+; Разобрать правое выражение, сравнить и выставить условие в cursor_pos.
+if_compare_right:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, ic_after_right
+  jmp do_call
+ic_after_right:
+  ld a, error
+  test a
+  jnz ic_done
+  ldi a, 11
+  ldi b, pop_expr
+  ldi c, ic_after_pop
+  jmp do_call
+ic_after_pop:
+  ldi a, 58
+  ldi b, cmp_signed
+  ldi c, ic_after_cmp
+  jmp do_call
+ic_after_cmp:
+  ld a, view_start
+  ldi b, 1
+  cmp a, b
+  jz ic_eq
+  ldi b, 2
+  cmp a, b
+  jz ic_ne
+  ldi b, 3
+  cmp a, b
+  jz ic_lt
+  ldi b, 4
+  cmp a, b
+  jz ic_gt
+  ldi b, 5
+  cmp a, b
+  jz ic_le
+  ; ge
+  ld a, bank_val
+  ldi b, 1
+  cmp a, b
+  jnz ic_true
+  jmp ic_false
+ic_eq:
+  ld a, bank_val
+  test a
+  jz ic_true
+  jmp ic_false
+ic_ne:
+  ld a, bank_val
+  test a
+  jnz ic_true
+  jmp ic_false
+ic_lt:
+  ld a, bank_val
+  ldi b, 1
+  cmp a, b
+  jz ic_true
+  jmp ic_false
+ic_gt:
+  ld a, bank_val
+  ldi b, 2
+  cmp a, b
+  jz ic_true
+  jmp ic_false
+ic_le:
+  ld a, bank_val
+  ldi b, 2
+  cmp a, b
+  jnz ic_true
+  jmp ic_false
+ic_true:
+  ldi a, 1
+  st a, cursor_pos
+  jmp ic_done
+ic_false:
+  clr a
+  st a, cursor_pos
+ic_done:
+  jmp do_return
+
+.bank BASIC_BANK_56
+; Разобрать первый символ оператора сравнения после левого выражения IF.
+if_operator:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc io_have
+  jmp io_noop
+io_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "="
+  cmp a, b
+  jz io_eq
+  ldi b, "<"
+  cmp a, b
+  jz io_lt
+  ldi b, ">"
+  cmp a, b
+  jz io_gt
+  jmp io_noop
+io_eq:
+  ldi a, 1
+  st a, view_start
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp io_finish
+io_lt:
+  ldi a, 3
+  st a, view_start
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp io_tail
+io_gt:
+  ldi a, 4
+  st a, view_start
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp io_tail
+io_noop:
+  clr a
+  st a, view_start
+  jmp io_finish
+io_tail:
+  ldi a, 66
+  ldi b, if_tail_operator
+  ldi c, io_done
+  jmp do_call
+io_finish:
+  ldi a, 57
+  ldi b, if_finish_operator
+  ldi c, io_done
+  jmp do_call
+io_done:
+  jmp do_return
+
+.bank BASIC_BANK_57
+; Завершить IF: без оператора — проверить ненулевое значение,
+; с оператором — разобрать правое выражение и сравнить.
+if_finish_operator:
+  ld a, view_start
+  test a
+  jnz ifo_compare
+  ld a, expr_acc
+  ld b, expr_acc+1
+  or a, b
+  test a
+  jz ifo_false
+  ldi a, 1
+  st a, cursor_pos
+  jmp do_return
+ifo_false:
+  clr a
+  st a, cursor_pos
+  jmp do_return
+ifo_compare:
+  ldi a, 11
+  ldi b, push_expr
+  ldi c, ifo_after_push
+  jmp do_call
+ifo_after_push:
+  ldi a, 55
+  ldi b, if_compare_right
+  ldi c, ifo_done
+  jmp do_call
+ifo_done:
+  jmp do_return
+
+.bank BASIC_BANK_58
+; Сравнить знаковые 16-битные expr_tmp (левое) и expr_acc (правое).
+; Результат в bank_val: 0 — равны, 1 — левое меньше, 2 — левое больше.
+cmp_signed:
+  ld a, expr_tmp+1
+  ld b, expr_acc+1
+  xor a, b
+  ldi b, 0x80
+  and a, b
+  test a
+  jz cs_same
+  ; знаки различаются
+  ld a, expr_tmp+1
+  test a
+  jns cs_left_gt
+  ldi a, 1
+  st a, bank_val
+  jmp do_return
+cs_left_gt:
+  ldi a, 2
+  st a, bank_val
+  jmp do_return
+cs_same:
+  ld a, expr_tmp+1
+  ld b, expr_acc+1
+  cmp a, b
+  jc cs_left_lt
+  jnz cs_left_gt
+  ld a, expr_tmp
+  ld b, expr_acc
+  cmp a, b
+  jc cs_left_lt
+  jnz cs_left_gt
+  clr a
+  st a, bank_val
+  jmp do_return
+cs_left_lt:
+  ldi a, 1
+  st a, bank_val
+  jmp do_return
+
+.bank BASIC_BANK_59
+; Разобрать номер строки после GOTO/GOSUB/THEN и проверить, что строка есть.
+; Результат: line_no = номер строки, error=1 при ошибке.
+resolve_line_target:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, rlt_after_skip
+  jmp do_call
+rlt_after_skip:
+  ldi a, 27
+  ldi b, parse_number
+  ldi c, rlt_after_num
+  jmp do_call
+rlt_after_num:
+  ld a, expr_acc
+  st a, line_no
+  ld a, expr_acc+1
+  st a, line_no+1
+  ld a, line_no
+  ld b, line_no+1
+  or a, b
+  test a
+  jz rlt_bad
+  ld a, line_no+1
+  ldi b, 0x27
+  cmp a, b
+  jc rlt_range_ok
+  jnz rlt_bad
+  ld a, line_no
+  ldi b, 0x0F
+  cmp a, b
+  jc rlt_range_ok
+  jz rlt_range_ok
+  jmp rlt_bad
+rlt_range_ok:
+  ldi a, 15
+  ldi b, find_line_or_free
+  ldi c, rlt_after_find
+  jmp do_call
+rlt_after_find:
+  ld a, line_bank
+  test a
+  jz rlt_bad
+  ld a, expr_tmp
+  test a
+  jz rlt_bad
+  jmp do_return
+rlt_bad:
+  ldi a, 1
+  st a, error
+  jmp do_return
+
+.bank BASIC_BANK_60
+; Диспетчер команд по первой букве (после нормализации).
+dispatch_command:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "P"
+  cmp a, b
+  jz dc_p
+  ldi b, "L"
+  cmp a, b
+  jz dc_l
+  ldi b, "R"
+  cmp a, b
+  jz dc_r
+  ldi b, "E"
+  cmp a, b
+  jz dc_e
+  ldi b, "N"
+  cmp a, b
+  jz dc_n
+  ldi b, "G"
+  cmp a, b
+  jz dc_g
+  ldi b, "I"
+  cmp a, b
+  jz dc_i
+  ldi b, "S"
+  cmp a, b
+  jz dc_s
+  jmp dc_error
+dc_p:
+  ldi a, 61
+  ldi b, cmd_print
+  ldi c, dc_done
+  jmp do_call
+dc_l:
+  ldi a, 51
+  ldi b, dispatch_l
+  ldi c, dc_done
+  jmp do_call
+dc_r:
+  ldi a, 52
+  ldi b, dispatch_r
+  ldi c, dc_done
+  jmp do_call
+dc_e:
+  ldi a, 61
+  ldi b, cmd_end
+  ldi c, dc_done
+  jmp do_call
+dc_n:
+  ldi a, 61
+  ldi b, cmd_new
+  ldi c, dc_done
+  jmp do_call
+dc_g:
+  ldi a, 62
+  ldi b, dispatch_g
+  ldi c, dc_done
+  jmp do_call
+dc_i:
+  ldi a, 63
+  ldi b, if_statement
+  ldi c, dc_done
+  jmp do_call
+dc_s:
+  ldi a, 61
+  ldi b, cmd_stop
+  ldi c, dc_done
+  jmp do_call
+dc_error:
+  ldi a, 1
+  st a, error
+dc_done:
+  jmp do_return
+
+.bank BASIC_BANK_61
+cmd_print:
+  ld a, parse_pos
+  ldi b, 5
+  add a, b
+  st a, parse_pos
+  ldi a, 40
+  ldi b, do_print
+  ldi c, cmd_done
+  jmp do_call
+
+cmd_end:
+cmd_stop:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  clr a
+  st a, running
+  jmp do_return
+
+cmd_new:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  ld a, running
+  test a
+  jnz cmd_error
+  ldi a, 45
+  ldi b, new_program
+  ldi c, cmd_done
+  jmp do_call
+cmd_error:
+  ldi a, 1
+  st a, error
+cmd_done:
+  jmp do_return
+
+.bank BASIC_BANK_62
+; Команды на G: GOTO и GOSUB.
+dispatch_g:
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jc g_have_2
+  jmp g_error
+g_have_2:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "O"
+  cmp a, b
+  jz g_check_3
+  jmp g_error
+g_check_3:
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  ld b, line_len
+  cmp a, b
+  jc g_have_3
+  jmp g_error
+g_have_3:
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "T"
+  cmp a, b
+  jz g_goto
+  ldi b, "S"
+  cmp a, b
+  jz g_gosub
+  jmp g_error
+g_goto:
+  ld a, running
+  test a
+  jz g_error
+  ld a, parse_pos
+  ldi b, 4
+  add a, b
+  st a, parse_pos
+  ldi a, 59
+  ldi b, resolve_line_target
+  ldi c, g_after_target
+  jmp do_call
+g_after_target:
+  ld a, error
+  test a
+  jnz g_done
+  ld a, line_no
+  ldi b, 1
+  sub a, b
+  st a, line_no
+  ld a, line_no+1
+  ldi b, 0
+  sbb a, b
+  st a, line_no+1
+  jmp g_done
+g_gosub:
+  ldi a, 65
+  ldi b, gosub_command
+  ldi c, g_done
+  jmp do_call
+g_error:
+  ldi a, 1
+  st a, error
+g_done:
+  jmp do_return
+
+.bank BASIC_BANK_63
+; Начало IF: разобрать левое выражение и передать управление разбору условия.
+if_statement:
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  st a, parse_pos
+  ldi a, 11
+  ldi b, stack_reset
+  ldi c, if_after_reset
+  jmp do_call
+if_after_reset:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, if_after_left
+  jmp do_call
+if_after_left:
+  ld a, error
+  test a
+  jnz if_done
+  ldi a, 56
+  ldi b, if_operator
+  ldi c, if_after_operator
+  jmp do_call
+if_after_operator:
+  ld a, error
+  test a
+  jnz if_done
+  ldi a, 64
+  ldi b, if_after_condition
+  ldi c, if_done
+  jmp do_call
+if_done:
+  jmp do_return
+
+.bank BASIC_BANK_64
+; Обработка THEN после вычисления условия IF.
+if_after_condition:
+  ld a, cursor_pos
+  test a
+  jz it_done
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, it_after_skip1
+  jmp do_call
+it_after_skip1:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc it_have_then
+  jmp it_error
+it_have_then:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "T"
+  cmp a, b
+  jnz it_error
+  ld a, parse_pos
+  ldi b, 4
+  add a, b
+  st a, parse_pos
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, it_after_skip2
+  jmp do_call
+it_after_skip2:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc it_target
+  jmp it_error
+it_target:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "0"
+  sub a, b
+  ldi b, 10
+  cmp a, b
+  jc it_line
+  ldi a, 37
+  ldi b, execute_statement
+  ldi c, it_done
+  jmp do_call
+it_line:
+  ld a, running
+  test a
+  jz it_error
+  ldi a, 59
+  ldi b, resolve_line_target
+  ldi c, it_after_target
+  jmp do_call
+it_after_target:
+  ld a, error
+  test a
+  jnz it_done
+  ld a, line_no
+  ldi b, 1
+  sub a, b
+  st a, line_no
+  ld a, line_no+1
+  ldi b, 0
+  sbb a, b
+  st a, line_no+1
+  jmp it_done
+it_error:
+  ldi a, 1
+  st a, error
+it_done:
+  jmp do_return
+
+.bank BASIC_BANK_65
+gc_cur_low db 0
+gc_cur_high db 0
+gc_tgt_low db 0
+gc_tgt_high db 0
+
+; GOSUB: запомнить текущую строку, проверить цель и передать управление.
+gosub_command:
+  ld a, running
+  test a
+  jz gc_error
+  ld a, line_no
+  st a, gc_cur_low
+  ld a, line_no+1
+  st a, gc_cur_high
+  ld a, parse_pos
+  ldi b, 5
+  add a, b
+  st a, parse_pos
+  ldi a, 59
+  ldi b, resolve_line_target
+  ldi c, gc_after_target
+  jmp do_call
+gc_after_target:
+  ld a, error
+  test a
+  jnz gc_done
+  ld a, line_no
+  st a, gc_tgt_low
+  ld a, line_no+1
+  st a, gc_tgt_high
+  ld a, gc_cur_low
+  st a, line_no
+  ld a, gc_cur_high
+  st a, line_no+1
+  ldi a, 54
+  ldi b, gosub_push
+  ldi c, gc_after_push
+  jmp do_call
+gc_after_push:
+  ld a, error
+  test a
+  jnz gc_done
+  ld a, gc_tgt_low
+  st a, line_no
+  ld a, gc_tgt_high
+  st a, line_no+1
+  ld a, line_no
+  ldi b, 1
+  sub a, b
+  st a, line_no
+  ld a, line_no+1
+  ldi b, 0
+  sbb a, b
+  st a, line_no+1
+  jmp gc_done
+gc_error:
+  ldi a, 1
+  st a, error
+gc_done:
+  jmp do_return
+
+.bank BASIC_BANK_66
+; Обработать второй символ операторов <, >, <=, >=, <>.
+if_tail_operator:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc ito_have
+  jmp ito_finish
+ito_have:
+  ld a, view_start
+  ldi b, 3
+  cmp a, b
+  jz ito_lt
+  ; >
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "="
+  cmp a, b
+  jnz ito_finish
+  ldi a, 6
+  st a, view_start
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp ito_finish
+ito_lt:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "="
+  cmp a, b
+  jz ito_le
+  ldi b, ">"
+  cmp a, b
+  jz ito_ne
+  jmp ito_finish
+ito_le:
+  ldi a, 5
+  st a, view_start
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp ito_finish
+ito_ne:
+  ldi a, 2
+  st a, view_start
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+ito_finish:
+  ldi a, 57
+  ldi b, if_finish_operator
+  ldi c, ito_done
+  jmp do_call
+ito_done:
+  jmp do_return

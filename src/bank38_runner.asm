@@ -7,6 +7,11 @@ run_program:
   st a, line_no+1
   ldi a, 1
   st a, running
+  ldi a, 54
+  ldi b, gosub_clear
+  ldi c, rp_after_gosub_clear
+  jmp do_call
+rp_after_gosub_clear:
 rp_loop:
   ldi a, 47
   ldi b, run_one_line
