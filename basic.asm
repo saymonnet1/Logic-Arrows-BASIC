@@ -2306,17 +2306,6 @@ ple_done:
   jmp do_return
 
 .bank 40
-; Подготовить PRINT и вызвать цикл печати в банке 49.
-do_print:
-  clr a
-  st a, view_start
-  ldi a, 49
-  ldi b, print_loop
-  ldi c, dp_ret
-  jmp do_call
-dp_ret:
-  jmp do_return
-
 ; Напечатать один элемент: строку или выражение.
 print_item:
   clr a
@@ -2355,7 +2344,7 @@ print_item:
   jz pitem_maybe_func
   ldi b, "R"
   cmp a, b
-  jz pitem_maybe_func
+  jz pitem_check_r
   ldi b, "M"
   cmp a, b
   jz pitem_maybe_func
@@ -2363,6 +2352,16 @@ print_item:
   cmp a, b
   jz pitem_maybe_func
   jmp pitem_numeric
+pitem_check_r:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "N"
+  cmp a, b
+  jz pitem_numeric
+  jmp pitem_maybe_func
 pitem_maybe_func:
   ld a, parse_pos
   inc a
@@ -2483,6 +2482,46 @@ pei_after:
   ldi c, pei_done
   jmp do_call
 pei_done:
+  jmp do_return
+
+; Завершить разбор числовой функции: пропустить её имя и вызвать аргумент.
+; op_char уже содержит идентификатор функции.
+function_finish:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, ff_after_skip
+  jmp do_call
+ff_after_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc ff_have
+  jmp ff_error
+ff_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "("
+  cmp a, b
+  jz ff_paren
+  jmp ff_error
+ff_paren:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 100
+  ldi b, func_exec
+  ldi c, ff_done
+  jmp do_call
+ff_error:
+  ldi a, 1
+  st a, error
+ff_done:
   jmp do_return
 
 .bank 43
@@ -3689,8 +3728,10 @@ cmd_print:
   ldi b, 5
   add a, b
   st a, parse_pos
-  ldi a, 40
-  ldi b, do_print
+  clr a
+  st a, view_start
+  ldi a, 49
+  ldi b, print_loop
   ldi c, cmd_done
   jmp do_call
 
@@ -4381,6 +4422,58 @@ cls_after_clear:
   ldi c, cls_done
   jmp do_call
 cls_done:
+  jmp do_return
+
+rnd_seed db 0xE1, 0xAC
+; Псевдослучайное число 1..32762 (16-битный LFSR, период 65535).
+rnd_next:
+  ld a, rnd_seed
+  ldi b, 1
+  and a, b
+  mov c, a
+  ld a, rnd_seed+1
+  shr a
+  st a, rnd_seed+1
+  ld a, rnd_seed
+  rcr a
+  st a, rnd_seed
+  mov a, c
+  test a
+  jz rnd_range
+  ld a, rnd_seed+1
+  ldi b, 0xB4
+  xor a, b
+  st a, rnd_seed+1
+rnd_range:
+  ld a, rnd_seed+1
+  ldi b, 0x7F
+  and a, b
+  ldi b, 0x7F
+  cmp a, b
+  jnz rnd_add1
+  ld a, rnd_seed
+  ldi b, 0xFA
+  cmp a, b
+  jc rnd_add1
+  ; value >= 0x7FFA: result = value - 0x7FF9
+  ld a, rnd_seed
+  ldi b, 0xF9
+  sub a, b
+  st a, expr_acc
+  clr a
+  st a, expr_acc+1
+  jmp do_return
+rnd_add1:
+  ld a, rnd_seed
+  ldi b, 1
+  add a, b
+  st a, expr_acc
+  ld a, rnd_seed+1
+  ldi b, 0x7F
+  and a, b
+  ldi b, 0
+  adc a, b
+  st a, expr_acc+1
   jmp do_return
 
 .bank 73
@@ -5339,8 +5432,7 @@ asc88_done:
   jmp do_return
 
 .bank 89
-pfn_id db 0
-; Разобрать имя функции и открывающую скобку.
+; Разобрать имя числовой функции. RND — без аргументов, остальные — с (arg).
 parse_function:
   ld a, parse_pos
   ldi b, line_buf
@@ -5355,15 +5447,18 @@ parse_function:
   ldi b, "S"
   cmp a, b
   jz pfn_name_s
+  ldi b, "R"
+  cmp a, b
+  jz pfn_name_rnd
   jmp pfn_error
 pfn_name_abs:
   clr a
-  st a, pfn_id
-  jmp pfn_matched
+  st a, op_char
+  jmp pfn_call_finish
 pfn_name_int:
   ldi a, 1
-  st a, pfn_id
-  jmp pfn_matched
+  st a, op_char
+  jmp pfn_call_finish
 pfn_name_s:
   ld a, parse_pos
   inc a
@@ -5379,43 +5474,41 @@ pfn_name_s:
   jmp pfn_error
 pfn_name_sgn:
   ldi a, 2
-  st a, pfn_id
-  jmp pfn_matched
+  st a, op_char
+  jmp pfn_call_finish
 pfn_name_sqr:
   ldi a, 3
-  st a, pfn_id
-pfn_matched:
+  st a, op_char
+pfn_call_finish:
+  ldi a, 42
+  ldi b, function_finish
+  ldi c, pfn_done
+  jmp do_call
+pfn_name_rnd:
+  ; RND — случайное число 1..32762, без аргументов.
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "N"
+  cmp a, b
+  jnz pfn_error
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "D"
+  cmp a, b
+  jnz pfn_error
   ld a, parse_pos
   ldi b, 3
   add a, b
   st a, parse_pos
-  ldi a, 29
-  ldi b, skip_spaces
-  ldi c, pfn_after_skip
-  jmp do_call
-pfn_after_skip:
-  ld a, parse_pos
-  ld b, line_len
-  cmp a, b
-  jc pfn_have_paren
-  jmp pfn_error
-pfn_have_paren:
-  ld a, parse_pos
-  ldi b, line_buf
-  add b, a
-  ld a, b
-  ldi b, "("
-  cmp a, b
-  jz pfn_paren_ok
-  jmp pfn_error
-pfn_paren_ok:
-  ld a, parse_pos
-  inc a
-  st a, parse_pos
-  ld a, pfn_id
-  st a, op_char
-  ldi a, 100
-  ldi b, func_exec
+  ldi a, 72
+  ldi b, rnd_next
   ldi c, pfn_done
   jmp do_call
 pfn_error:

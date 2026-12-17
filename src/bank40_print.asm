@@ -1,15 +1,4 @@
 .bank 40
-; Подготовить PRINT и вызвать цикл печати в банке 49.
-do_print:
-  clr a
-  st a, view_start
-  ldi a, 49
-  ldi b, print_loop
-  ldi c, dp_ret
-  jmp do_call
-dp_ret:
-  jmp do_return
-
 ; Напечатать один элемент: строку или выражение.
 print_item:
   clr a
@@ -48,7 +37,7 @@ print_item:
   jz pitem_maybe_func
   ldi b, "R"
   cmp a, b
-  jz pitem_maybe_func
+  jz pitem_check_r
   ldi b, "M"
   cmp a, b
   jz pitem_maybe_func
@@ -56,6 +45,16 @@ print_item:
   cmp a, b
   jz pitem_maybe_func
   jmp pitem_numeric
+pitem_check_r:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "N"
+  cmp a, b
+  jz pitem_numeric
+  jmp pitem_maybe_func
 pitem_maybe_func:
   ld a, parse_pos
   inc a

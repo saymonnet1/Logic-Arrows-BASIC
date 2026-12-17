@@ -4,8 +4,10 @@ cmd_print:
   ldi b, 5
   add a, b
   st a, parse_pos
-  ldi a, 40
-  ldi b, do_print
+  clr a
+  st a, view_start
+  ldi a, 49
+  ldi b, print_loop
   ldi c, cmd_done
   jmp do_call
 
