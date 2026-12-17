@@ -1,0 +1,28 @@
+.bank 1
+main:
+  ldi a, 1
+  st a, 0x3F
+  ldi a, 1
+  st a, 0x3E
+  ldi a, 128
+  st a, call_sp
+  clr a
+  st a, line_len
+  st a, cursor_pos
+  st a, view_start
+  ldi a, 2
+  ldi b, draw_screen
+  ldi c, main_drawn
+  jmp do_call
+main_drawn:
+main_loop:
+  ld a, 0x3E
+  test a
+  jz main_loop
+  st a, key_char
+  ldi a, 3
+  ldi b, handle_key
+  ldi c, main_after_key
+  jmp do_call
+main_after_key:
+  jmp main_loop
