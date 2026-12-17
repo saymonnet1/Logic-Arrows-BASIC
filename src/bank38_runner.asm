@@ -12,6 +12,11 @@ run_program:
   ldi c, rp_after_gosub_clear
   jmp do_call
 rp_after_gosub_clear:
+  ldi a, 84
+  ldi b, for_clear
+  ldi c, rp_after_for_clear
+  jmp do_call
+rp_after_for_clear:
 rp_loop:
   ldi a, 47
   ldi b, run_one_line

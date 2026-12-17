@@ -1922,8 +1922,20 @@ ex_restore_dispatch:
   ld a, ex_start
   st a, parse_pos
 ex_dispatch:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "C"
+  cmp a, b
+  jz ex_cls
   ldi a, 60
   ldi b, dispatch_command
+  ldi c, ex_done
+  jmp do_call
+ex_cls:
+  ldi a, 72
+  ldi b, cls_command
   ldi c, ex_done
   jmp do_call
 ex_done:
@@ -1943,6 +1955,11 @@ run_program:
   ldi c, rp_after_gosub_clear
   jmp do_call
 rp_after_gosub_clear:
+  ldi a, 84
+  ldi b, for_clear
+  ldi c, rp_after_for_clear
+  jmp do_call
+rp_after_for_clear:
 rp_loop:
   ldi a, 47
   ldi b, run_one_line
@@ -2305,7 +2322,81 @@ rou_done:
   jmp do_return
 
 .bank BASIC_BANK_48
-BASIC_DUMMY_48 db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+; Стек FOR/NEXT: до 4 вложенных циклов (по 7 байт: переменная, предел, шаг, строка FOR).
+for_frames db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+for_ptr db 0
+
+for_push:
+  ld a, for_ptr
+  ldi b, 28
+  cmp a, b
+  jc fp_push_ok
+  ldi a, 1
+  st a, error
+  jmp do_return
+fp_push_ok:
+  ldi b, for_frames
+  add b, a
+  ld a, key_char
+  st a, b
+  inc b
+  ld a, expr_tmp
+  st a, b
+  inc b
+  ld a, expr_tmp+1
+  st a, b
+  inc b
+  ld a, expr_acc
+  st a, b
+  inc b
+  ld a, expr_acc+1
+  st a, b
+  inc b
+  ld a, line_no
+  st a, b
+  inc b
+  ld a, line_no+1
+  st a, b
+  ld a, for_ptr
+  ldi b, 7
+  add a, b
+  st a, for_ptr
+  jmp do_return
+
+for_restore:
+  ld a, for_ptr
+  test a
+  jnz fp_restore_ok
+  ldi a, 1
+  st a, error
+  jmp do_return
+fp_restore_ok:
+  ldi b, 7
+  sub a, b
+  ldi b, for_frames
+  add b, a
+  ld a, b
+  st a, key_char
+  inc b
+  ld a, b
+  st a, expr_tmp
+  inc b
+  ld a, b
+  st a, expr_tmp+1
+  inc b
+  ld a, b
+  st a, expr_acc
+  inc b
+  ld a, b
+  st a, expr_acc+1
+  inc b
+  ld a, b
+  st a, line_no
+  inc b
+  ld a, b
+  st a, line_no+1
+  jmp do_return
+
 .bank BASIC_BANK_49
 ; Цикл PRINT: элементы, разделители, перевод строки.
 print_loop:
@@ -2962,7 +3053,7 @@ dispatch_command:
   jz dc_r
   ldi b, "E"
   cmp a, b
-  jz dc_e
+  jz dc_endstop
   ldi b, "N"
   cmp a, b
   jz dc_n
@@ -2974,7 +3065,10 @@ dispatch_command:
   jz dc_i
   ldi b, "S"
   cmp a, b
-  jz dc_s
+  jz dc_endstop
+  ldi b, "F"
+  cmp a, b
+  jz dc_f
   jmp dc_error
 dc_p:
   ldi a, 61
@@ -2989,11 +3083,6 @@ dc_l:
 dc_r:
   ldi a, 52
   ldi b, dispatch_r
-  ldi c, dc_done
-  jmp do_call
-dc_e:
-  ldi a, 61
-  ldi b, cmd_end
   ldi c, dc_done
   jmp do_call
 dc_n:
@@ -3011,9 +3100,14 @@ dc_i:
   ldi b, if_statement
   ldi c, dc_done
   jmp do_call
-dc_s:
+dc_f:
+  ldi a, 71
+  ldi b, for_statement
+  ldi c, dc_done
+  jmp do_call
+dc_endstop:
   ldi a, 61
-  ldi b, cmd_stop
+  ldi b, cmd_end
   ldi c, dc_done
   jmp do_call
 dc_error:
@@ -3045,6 +3139,24 @@ cmd_stop:
 
 cmd_new:
   ld a, parse_pos
+  ldi b, 2
+  add a, b
+  ld b, line_len
+  cmp a, b
+  jc cmd_new_have3
+  jmp cmd_new_do
+cmd_new_have3:
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "X"
+  cmp a, b
+  jz cmd_next
+cmd_new_do:
+  ld a, parse_pos
   ldi b, 3
   add a, b
   st a, parse_pos
@@ -3053,6 +3165,11 @@ cmd_new:
   jnz cmd_error
   ldi a, 45
   ldi b, new_program
+  ldi c, cmd_done
+  jmp do_call
+cmd_next:
+  ldi a, 77
+  ldi b, next_statement
   ldi c, cmd_done
   jmp do_call
 cmd_error:
@@ -3142,6 +3259,31 @@ g_done:
 ; Начало IF: разобрать левое выражение и передать управление разбору условия.
 if_statement:
   ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jc if_have2
+  jmp if_error
+if_have2:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "F"
+  cmp a, b
+  jz if_do
+  ldi b, "N"
+  cmp a, b
+  jz if_input
+  jmp if_error
+if_input:
+  ldi a, 67
+  ldi b, input_statement
+  ldi c, if_done
+  jmp do_call
+if_do:
+  ld a, parse_pos
   ldi b, 2
   add a, b
   st a, parse_pos
@@ -3170,6 +3312,9 @@ if_after_operator:
   ldi b, if_after_condition
   ldi c, if_done
   jmp do_call
+if_error:
+  ldi a, 1
+  st a, error
 if_done:
   jmp do_return
 
@@ -3372,4 +3517,936 @@ ito_finish:
   ldi c, ito_done
   jmp do_call
 ito_done:
+  jmp do_return
+
+.bank BASIC_BANK_67
+; INPUT: собрать список переменных в банке 74 и принять строку значений.
+input_statement:
+  ld a, parse_pos
+  ldi b, 5
+  add a, b
+  st a, parse_pos
+  clr a
+  st a, key_char
+in_loop:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, in_after_skip1
+  jmp do_call
+in_after_skip1:
+  ldi a, 74
+  ldi b, input_next_target
+  ldi c, in_after_target
+  jmp do_call
+in_after_target:
+  ld a, error
+  test a
+  jnz in_done
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, in_after_skip2
+  jmp do_call
+in_after_skip2:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc in_maybe_comma
+  jmp in_read_values
+in_maybe_comma:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 44
+  cmp a, b
+  jz in_comma
+  jmp in_error
+in_comma:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp in_loop
+in_read_values:
+  ldi a, 70
+  ldi b, input_read_values
+  ldi c, in_done
+  jmp do_call
+in_error:
+  ldi a, 1
+  st a, error
+in_done:
+  jmp do_return
+
+.bank BASIC_BANK_68
+; Показать приглашение и принять строку INPUT до Enter.
+read_input_line:
+  ldi a, "?"
+  st a, line_buf
+  ldi a, 32
+  st a, line_buf+1
+  ldi a, 2
+  st a, line_len
+  st a, cursor_pos
+  clr a
+  st a, view_start
+  ldi a, 2
+  ldi b, draw_screen
+  ldi c, ril_after_draw
+  jmp do_call
+ril_after_draw:
+ril_loop:
+  ld a, 0x3E
+  test a
+  jz ril_loop
+  ldi b, 0x0A
+  cmp a, b
+  jz ril_done
+  st a, key_char
+  ldi a, 3
+  ldi b, handle_key
+  ldi c, ril_loop
+  jmp do_call
+ril_done:
+  jmp do_return
+
+.bank BASIC_BANK_69
+iv_var db 0
+input_parse_value:
+  ld a, key_char
+  st a, iv_var
+  ldi a, 11
+  ldi b, stack_reset
+  ldi c, iv_reset
+  jmp do_call
+iv_reset:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, iv_after_expr
+  jmp do_call
+iv_after_expr:
+  ld a, error
+  test a
+  jnz iv_done
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, iv_after_skip
+  jmp do_call
+iv_after_skip:
+  ld a, iv_var
+  st a, bank_addr
+  ldi a, 10
+  ldi b, set_var
+  ldi c, iv_done
+  jmp do_call
+iv_done:
+  jmp do_return
+
+.bank BASIC_BANK_70
+ir_count db 0
+; INPUT: показать приглашение, прочитать строку и передать её в банк 75.
+input_read_values:
+  ld a, key_char
+  st a, ir_count
+  test a
+  jnz ir_prompt
+  jmp ir_error
+ir_prompt:
+  ldi a, 68
+  ldi b, read_input_line
+  ldi c, ir_after_read
+  jmp do_call
+ir_after_read:
+  clr a
+  st a, parse_pos
+  ld a, line_len
+  test a
+  jz ir_prep_spaces
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "?"
+  cmp a, b
+  jnz ir_prep_spaces
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+ir_prep_spaces:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, ir_start_loop
+  jmp do_call
+ir_start_loop:
+  ld a, ir_count
+  st a, key_char
+  ldi a, 75
+  ldi b, input_value_loop
+  ldi c, ir_done
+  jmp do_call
+ir_error:
+  ldi a, 1
+  st a, error
+ir_done:
+  jmp do_return
+
+.bank BASIC_BANK_71
+f1_var db 0
+; Заголовок FOR var = ...; разбор выражения начала — в банке 82.
+for_statement:
+  ld a, parse_pos
+  ldi b, 3
+  add a, b
+  st a, parse_pos
+  ld a, running
+  test a
+  jz f1_error
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, f1_after_skip1
+  jmp do_call
+f1_after_skip1:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc f1_have_var
+  jmp f1_error
+f1_have_var:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jc f1_var_ok
+  jmp f1_error
+f1_var_ok:
+  st a, f1_var
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, f1_after_skip2
+  jmp do_call
+f1_after_skip2:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc f1_have_eq
+  jmp f1_error
+f1_have_eq:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "="
+  cmp a, b
+  jz f1_eq_ok
+  jmp f1_error
+f1_eq_ok:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  ld a, f1_var
+  st a, key_char
+  ldi a, 82
+  ldi b, for_parse_start
+  ldi c, f1_done
+  jmp do_call
+f1_error:
+  ldi a, 1
+  st a, error
+f1_done:
+  jmp do_return
+
+.bank BASIC_BANK_72
+; CLS: очистить область вывода и перерисовать экран.
+cls_command:
+  ldi a, 9
+  ldi b, out_clear
+  ldi c, cls_after_clear
+  jmp do_call
+cls_after_clear:
+  clr a
+  st a, line_len
+  st a, cursor_pos
+  st a, view_start
+  ldi a, 2
+  ldi b, draw_screen
+  ldi c, cls_done
+  jmp do_call
+cls_done:
+  jmp do_return
+
+.bank BASIC_BANK_73
+; Индексы переменных INPUT (до 8).
+in_vars_data db 0,0,0,0,0,0,0,0
+
+.bank BASIC_BANK_74
+in_tmp db 0
+; Разобрать одну переменную списка INPUT и записать её индекс в банк 73.
+input_next_target:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc int_have
+  jmp int_error
+int_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "A"
+  sub a, b
+  ldi b, 26
+  cmp a, b
+  jc int_var_ok
+  jmp int_error
+int_var_ok:
+  st a, in_tmp
+  ld a, key_char
+  ldi b, 8
+  cmp a, b
+  jc int_room
+  jmp int_error
+int_room:
+  ld a, key_char
+  ldi b, 0x80
+  add a, b
+  st a, bank_addr
+  ld a, in_tmp
+  st a, bank_val
+  ldi a, 73
+  ldi b, bank_write_stub
+  ldi c, int_after_write
+  jmp do_call
+int_after_write:
+  ld a, key_char
+  inc a
+  st a, key_char
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp do_return
+int_error:
+  ldi a, 1
+  st a, error
+  jmp do_return
+
+.bank BASIC_BANK_75
+ivl_count db 0
+ivl_idx db 0
+; Разобрать строку INPUT и присвоить значения переменным.
+input_value_loop:
+  ld a, key_char
+  st a, ivl_count
+  clr a
+  st a, ivl_idx
+ivl_loop:
+  ld a, ivl_idx
+  ld b, ivl_count
+  cmp a, b
+  jc ivl_have
+  jmp ivl_final
+ivl_have:
+  ld a, ivl_idx
+  ldi b, 0x80
+  add a, b
+  st a, bank_addr
+  ldi a, 73
+  ldi b, bank_read_stub
+  ldi c, ivl_after_target
+  jmp do_call
+ivl_after_target:
+  ld a, bank_val
+  st a, key_char
+  ldi a, 69
+  ldi b, input_parse_value
+  ldi c, ivl_after_value
+  jmp do_call
+ivl_after_value:
+  ld a, error
+  test a
+  jnz ivl_done
+  ld a, ivl_idx
+  inc a
+  st a, ivl_idx
+  ld a, ivl_idx
+  ld b, ivl_count
+  cmp a, b
+  jc ivl_need_comma
+  jmp ivl_final
+ivl_need_comma:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, ivl_after_comma_skip
+  jmp do_call
+ivl_after_comma_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc ivl_comma_have
+  jmp ivl_error
+ivl_comma_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 44
+  cmp a, b
+  jz ivl_comma
+  jmp ivl_error
+ivl_comma:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp ivl_loop
+ivl_final:
+  ldi a, 29
+  ldi b, skip_spaces
+  ldi c, ivl_after_final_skip
+  jmp do_call
+ivl_after_final_skip:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc ivl_error
+  jmp ivl_done
+ivl_error:
+  ldi a, 1
+  st a, error
+ivl_done:
+  jmp do_return
+
+.bank BASIC_BANK_76
+f2_var db 0
+; Разобрать TO и выражение конца FOR, затем передать в банк 80.
+for_parse_end:
+  ld a, key_char
+  st a, f2_var
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  st a, parse_pos
+  ldi a, 11
+  ldi b, stack_reset
+  ldi c, f2_after_reset
+  jmp do_call
+f2_after_reset:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, f2_after_end
+  jmp do_call
+f2_after_end:
+  ld a, error
+  test a
+  jnz f2_done
+  ld a, expr_acc
+  st a, view_start
+  ld a, expr_acc+1
+  st a, bank_val
+  ld a, f2_var
+  st a, key_char
+  ldi a, 80
+  ldi b, for_parse_step
+  ldi c, f2_done
+  jmp do_call
+f2_done:
+  jmp do_return
+
+.bank BASIC_BANK_77
+nx_line db 0,0
+; NEXT: взять верхний цикл и либо продолжить, либо закрыть его.
+next_statement:
+  ld a, parse_pos
+  ldi b, 4
+  add a, b
+  st a, parse_pos
+  ld a, running
+  test a
+  jz nx_error
+  ld a, line_no
+  st a, nx_line
+  ld a, line_no+1
+  st a, nx_line+1
+  ldi a, 48
+  ldi b, for_restore
+  ldi c, nx_after_restore
+  jmp do_call
+nx_after_restore:
+  ld a, error
+  test a
+  jnz nx_done
+  ldi a, 81
+  ldi b, next_step
+  ldi c, nx_after_step
+  jmp do_call
+nx_after_step:
+  ld a, error
+  test a
+  jnz nx_done
+  ld a, op_char
+  test a
+  jz nx_stop
+  jmp nx_done
+nx_stop:
+  ldi a, 84
+  ldi b, for_pop
+  ldi c, nx_after_pop
+  jmp do_call
+nx_after_pop:
+  ld a, nx_line
+  st a, line_no
+  ld a, nx_line+1
+  st a, line_no+1
+  jmp nx_done
+nx_error:
+  ldi a, 1
+  st a, error
+nx_done:
+  jmp do_return
+
+.bank BASIC_BANK_78
+gsu_var db 0
+gsu_limit db 0,0
+gsu_step db 0,0
+; Проверить начальное условие FOR и либо завести цикл, либо перейти к NEXT.
+for_setup:
+  ld a, key_char
+  st a, gsu_var
+  ld a, expr_tmp
+  st a, gsu_limit
+  ld a, expr_tmp+1
+  st a, gsu_limit+1
+  ld a, expr_acc
+  st a, gsu_step
+  ld a, expr_acc+1
+  st a, gsu_step+1
+  ld a, gsu_step
+  ld b, gsu_step+1
+  or a, b
+  test a
+  jz gsu_error
+  ld a, gsu_var
+  st a, bank_addr
+  ldi a, 10
+  ldi b, get_var
+  ldi c, gsu_after_get
+  jmp do_call
+gsu_after_get:
+  ld a, expr_acc
+  st a, expr_tmp
+  ld a, expr_acc+1
+  st a, expr_tmp+1
+  ld a, gsu_limit
+  st a, expr_acc
+  ld a, gsu_limit+1
+  st a, expr_acc+1
+  ldi a, 58
+  ldi b, cmp_signed
+  ldi c, gsu_after_cmp
+  jmp do_call
+gsu_after_cmp:
+  ld a, gsu_var
+  st a, key_char
+  ld a, gsu_limit
+  st a, expr_tmp
+  ld a, gsu_limit+1
+  st a, expr_tmp+1
+  ld a, gsu_step
+  st a, expr_acc
+  ld a, gsu_step+1
+  st a, expr_acc+1
+  ldi a, 83
+  ldi b, for_decide
+  ldi c, gsu_done
+  jmp do_call
+gsu_error:
+  ldi a, 1
+  st a, error
+gsu_done:
+  jmp do_return
+
+.bank BASIC_BANK_79
+ms_depth db 0
+; Найти NEXT, соответствующий текущему FOR.
+find_matching_next:
+  ldi a, 1
+  st a, ms_depth
+ms_loop:
+  ldi a, 13
+  ldi b, find_next_line
+  ldi c, ms_after_find
+  jmp do_call
+ms_after_find:
+  ld a, line_bank
+  test a
+  jz ms_error
+  ldi a, 17
+  ldi b, program_load_line
+  ldi c, ms_after_load
+  jmp do_call
+ms_after_load:
+  ldi a, 46
+  ldi b, program_line_prefix
+  ldi c, ms_after_prefix
+  jmp do_call
+ms_after_prefix:
+  ldi a, 85
+  ldi b, classify_for_next
+  ldi c, ms_after_class
+  jmp do_call
+ms_after_class:
+  ld a, op_char
+  test a
+  jz ms_loop
+  ldi b, 1
+  cmp a, b
+  jz ms_for
+  ld a, ms_depth
+  dec a
+  st a, ms_depth
+  test a
+  jz ms_done
+  jmp ms_loop
+ms_for:
+  ld a, ms_depth
+  inc a
+  st a, ms_depth
+  jmp ms_loop
+ms_error:
+  ldi a, 1
+  st a, error
+ms_done:
+  jmp do_return
+
+.bank BASIC_BANK_80
+f3_var db 0
+f3_limit db 0,0
+f3_step db 0,0
+; Разобрать необязательный STEP и проверить конец строки FOR.
+for_parse_step:
+  ld a, key_char
+  st a, f3_var
+  ld a, view_start
+  st a, f3_limit
+  ld a, bank_val
+  st a, f3_limit+1
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc f3_have_more
+  jmp f3_no_step
+f3_have_more:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "S"
+  cmp a, b
+  jz f3_do_step
+  jmp f3_error
+f3_do_step:
+  ld a, parse_pos
+  ldi b, 4
+  add a, b
+  st a, parse_pos
+  ldi a, 11
+  ldi b, stack_reset
+  ldi c, f3_after_reset
+  jmp do_call
+f3_after_reset:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, f3_after_step
+  jmp do_call
+f3_after_step:
+  ld a, error
+  test a
+  jnz f3_done
+  ld a, expr_acc
+  st a, f3_step
+  ld a, expr_acc+1
+  st a, f3_step+1
+  jmp f3_check_end
+f3_no_step:
+  ldi a, 1
+  st a, f3_step
+  clr a
+  st a, f3_step+1
+f3_check_end:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc f3_error
+  ld a, f3_var
+  st a, key_char
+  ld a, f3_limit
+  st a, expr_tmp
+  ld a, f3_limit+1
+  st a, expr_tmp+1
+  ld a, f3_step
+  st a, expr_acc
+  ld a, f3_step+1
+  st a, expr_acc+1
+  ldi a, 78
+  ldi b, for_setup
+  ldi c, f3_done
+  jmp do_call
+f3_error:
+  ldi a, 1
+  st a, error
+f3_done:
+  jmp do_return
+
+.bank BASIC_BANK_81
+ns_var db 0
+ns_limit db 0,0
+ns_step db 0,0
+; Увеличить переменную верхнего FOR на шаг и проверить условие.
+next_step:
+  ld a, key_char
+  st a, ns_var
+  ld a, expr_tmp
+  st a, ns_limit
+  ld a, expr_tmp+1
+  st a, ns_limit+1
+  ld a, expr_acc
+  st a, ns_step
+  ld a, expr_acc+1
+  st a, ns_step+1
+  ld a, ns_var
+  st a, bank_addr
+  ldi a, 10
+  ldi b, get_var
+  ldi c, ns_after_get
+  jmp do_call
+ns_after_get:
+  ld a, ns_step
+  st a, expr_tmp
+  ld a, ns_step+1
+  st a, expr_tmp+1
+  ldi a, 20
+  ldi b, math_add
+  ldi c, ns_after_add
+  jmp do_call
+ns_after_add:
+  ld a, ns_var
+  st a, bank_addr
+  ldi a, 10
+  ldi b, set_var
+  ldi c, ns_after_set
+  jmp do_call
+ns_after_set:
+  ld a, expr_acc
+  st a, expr_tmp
+  ld a, expr_acc+1
+  st a, expr_tmp+1
+  ld a, ns_limit
+  st a, expr_acc
+  ld a, ns_limit+1
+  st a, expr_acc+1
+  ldi a, 58
+  ldi b, cmp_signed
+  ldi c, ns_after_cmp
+  jmp do_call
+ns_after_cmp:
+  ld a, ns_step+1
+  test a
+  jns ns_positive
+  ld a, bank_val
+  ldi b, 1
+  cmp a, b
+  jz ns_stop
+  jmp ns_continue
+ns_positive:
+  ld a, bank_val
+  ldi b, 2
+  cmp a, b
+  jz ns_stop
+ns_continue:
+  ldi a, 1
+  st a, op_char
+  jmp do_return
+ns_stop:
+  clr a
+  st a, op_char
+  jmp do_return
+
+.bank BASIC_BANK_82
+f4_var db 0
+; Разобрать начальное выражение FOR и присвоить его переменной.
+for_parse_start:
+  ld a, key_char
+  st a, f4_var
+  ldi a, 11
+  ldi b, stack_reset
+  ldi c, f4_after_reset
+  jmp do_call
+f4_after_reset:
+  ldi a, 28
+  ldi b, parse_expr
+  ldi c, f4_after_start
+  jmp do_call
+f4_after_start:
+  ld a, error
+  test a
+  jnz f4_done
+  ld a, f4_var
+  st a, bank_addr
+  ldi a, 10
+  ldi b, set_var
+  ldi c, f4_after_set
+  jmp do_call
+f4_after_set:
+  ld a, f4_var
+  st a, key_char
+  ldi a, 76
+  ldi b, for_parse_end
+  ldi c, f4_done
+  jmp do_call
+f4_done:
+  jmp do_return
+
+.bank BASIC_BANK_83
+; Решить по результату сравнения и знаку шага: продолжить цикл или пропустить.
+for_decide:
+  ld a, expr_acc+1
+  test a
+  jns fd_positive
+  ld a, bank_val
+  ldi b, 1
+  cmp a, b
+  jz fd_skip
+  jmp fd_execute
+fd_positive:
+  ld a, bank_val
+  ldi b, 2
+  cmp a, b
+  jz fd_skip
+fd_execute:
+  ldi a, 48
+  ldi b, for_push
+  ldi c, fd_done
+  jmp do_call
+fd_skip:
+  ldi a, 79
+  ldi b, find_matching_next
+  ldi c, fd_done
+  jmp do_call
+fd_done:
+  jmp do_return
+
+.bank BASIC_BANK_84
+; Снять/очистить стек FOR (данные стека остаются в банке 48).
+for_pop:
+  ldi a, for_ptr
+  st a, bank_addr
+  ldi a, 48
+  ldi b, bank_read_stub
+  ldi c, fp84_after_read
+  jmp do_call
+fp84_after_read:
+  ld a, bank_val
+  test a
+  jnz fp84_pop_ok
+  ldi a, 1
+  st a, error
+  jmp do_return
+fp84_pop_ok:
+  ld a, bank_val
+  ldi b, 7
+  sub a, b
+  st a, bank_val
+  ldi a, for_ptr
+  st a, bank_addr
+  ldi a, 48
+  ldi b, bank_write_stub
+  ldi c, fp84_done
+  jmp do_call
+fp84_done:
+  jmp do_return
+for_clear:
+  ldi a, for_ptr
+  st a, bank_addr
+  clr a
+  st a, bank_val
+  ldi a, 48
+  ldi b, bank_write_stub
+  ldi c, fp84_clear_done
+  jmp do_call
+fp84_clear_done:
+  jmp do_return
+
+.bank BASIC_BANK_85
+; Определить, начинается ли строка с FOR (1) или NEXT (2).
+classify_for_next:
+  clr a
+  st a, op_char
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc clf_have
+  jmp do_return
+clf_have:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "F"
+  cmp a, b
+  jz clf_for
+  ldi b, "N"
+  cmp a, b
+  jz clf_next
+  jmp do_return
+clf_for:
+  ld a, parse_pos
+  inc a
+  ld b, line_len
+  cmp a, b
+  jc clf_for_have2
+  jmp do_return
+clf_for_have2:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "O"
+  cmp a, b
+  jnz do_return
+  ldi a, 1
+  st a, op_char
+  jmp do_return
+clf_next:
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  ld b, line_len
+  cmp a, b
+  jc clf_next_have3
+  jmp do_return
+clf_next_have3:
+  ld a, parse_pos
+  inc a
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "E"
+  cmp a, b
+  jnz do_return
+  ld a, parse_pos
+  ldi b, 2
+  add a, b
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "X"
+  cmp a, b
+  jnz do_return
+  ldi a, 2
+  st a, op_char
   jmp do_return

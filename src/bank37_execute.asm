@@ -51,8 +51,20 @@ ex_restore_dispatch:
   ld a, ex_start
   st a, parse_pos
 ex_dispatch:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "C"
+  cmp a, b
+  jz ex_cls
   ldi a, 60
   ldi b, dispatch_command
+  ldi c, ex_done
+  jmp do_call
+ex_cls:
+  ldi a, 72
+  ldi b, cls_command
   ldi c, ex_done
   jmp do_call
 ex_done:

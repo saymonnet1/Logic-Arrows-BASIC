@@ -16,7 +16,7 @@ dispatch_command:
   jz dc_r
   ldi b, "E"
   cmp a, b
-  jz dc_e
+  jz dc_endstop
   ldi b, "N"
   cmp a, b
   jz dc_n
@@ -28,7 +28,10 @@ dispatch_command:
   jz dc_i
   ldi b, "S"
   cmp a, b
-  jz dc_s
+  jz dc_endstop
+  ldi b, "F"
+  cmp a, b
+  jz dc_f
   jmp dc_error
 dc_p:
   ldi a, 61
@@ -43,11 +46,6 @@ dc_l:
 dc_r:
   ldi a, 52
   ldi b, dispatch_r
-  ldi c, dc_done
-  jmp do_call
-dc_e:
-  ldi a, 61
-  ldi b, cmd_end
   ldi c, dc_done
   jmp do_call
 dc_n:
@@ -65,9 +63,14 @@ dc_i:
   ldi b, if_statement
   ldi c, dc_done
   jmp do_call
-dc_s:
+dc_f:
+  ldi a, 71
+  ldi b, for_statement
+  ldi c, dc_done
+  jmp do_call
+dc_endstop:
   ldi a, 61
-  ldi b, cmd_stop
+  ldi b, cmd_end
   ldi c, dc_done
   jmp do_call
 dc_error:
