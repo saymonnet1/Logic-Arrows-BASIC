@@ -44,8 +44,8 @@ dc_l:
   ldi c, dc_done
   jmp do_call
 dc_r:
-  ldi a, 52
-  ldi b, dispatch_r
+  ldi a, 111
+  ldi b, dispatch_r2
   ldi c, dc_done
   jmp do_call
 dc_n:

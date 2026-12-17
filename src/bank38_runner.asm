@@ -17,6 +17,11 @@ rp_after_gosub_clear:
   ldi c, rp_after_for_clear
   jmp do_call
 rp_after_for_clear:
+  ldi a, 106
+  ldi b, read_reset
+  ldi c, rp_after_read_reset
+  jmp do_call
+rp_after_read_reset:
 rp_loop:
   ldi a, 47
   ldi b, run_one_line

@@ -17,6 +17,11 @@ main:
   ldi c, main_cleared
   jmp do_call
 main_cleared:
+  ldi a, 96
+  ldi b, array_clear_all
+  ldi c, main_arrays_cleared
+  jmp do_call
+main_arrays_cleared:
   ldi a, 14
   ldi b, show_line
   ldi c, main_indicator

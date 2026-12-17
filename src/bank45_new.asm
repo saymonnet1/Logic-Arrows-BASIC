@@ -11,6 +11,16 @@ np_after_clear:
   ldi c, np_after_vars
   jmp do_call
 np_after_vars:
+  ldi a, 96
+  ldi b, array_clear_all
+  ldi c, np_after_arrays
+  jmp do_call
+np_after_arrays:
+  ldi a, 106
+  ldi b, read_reset
+  ldi c, np_after_read_reset
+  jmp do_call
+np_after_read_reset:
   ldi a, 9
   ldi b, out_clear
   ldi c, np_done
