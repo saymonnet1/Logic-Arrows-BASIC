@@ -7,14 +7,19 @@ list_program:
   ldi c, lp_start
   jmp do_call
 lp_start:
+  ldi a, 19
+  ldi b, fn_cache_clear
+  ldi c, lp_after_cache_clear
+  jmp do_call
+lp_after_cache_clear:
   ldi a, 1
   st a, lp_first
   clr a
   st a, line_no
   st a, line_no+1
 lp_loop:
-  ldi a, 13
-  ldi b, find_next_line
+  ldi a, 19
+  ldi b, find_next_line_cached
   ldi c, lp_after_find
   jmp do_call
 lp_after_find:

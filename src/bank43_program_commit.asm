@@ -48,7 +48,7 @@ plc_after_find_del:
   ld a, expr_tmp
   test a
   jz plc_done
-  ldi a, 19
+  ldi a, 17
   ldi b, program_delete_line
   ldi c, plc_done
   jmp do_call

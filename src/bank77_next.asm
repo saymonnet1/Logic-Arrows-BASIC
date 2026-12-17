@@ -2,6 +2,19 @@
 nx_line db 0,0
 ; NEXT: взять верхний цикл и либо продолжить, либо закрыть его.
 next_statement:
+  ld a, running
+  test a
+  jz next_statement_fast
+  ldi a, 0xFD
+  st a, bank_addr
+  ldi a, 1
+  st a, bank_val
+  ld a, line_bank
+  ldi b, bank_write_stub
+  ldi c, nx_after_mark
+  jmp do_call
+nx_after_mark:
+next_statement_fast:
   ld a, parse_pos
   ldi b, 4
   add a, b

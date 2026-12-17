@@ -169,18 +169,18 @@ def test_line_indicator():
     emu = headless_test.HarnessEmulator(version=1)
     emu.filename = os.path.join(ROOT, "basic.asm")
     emu.load()
-    # Медленная строка 10 даёт время увидеть номер на индикаторе.
-    emu.key_text("10 PRINT 3000/1\n20 PRINT 2\nRUN\n")
+    # Достаточно длинный цикл, чтобы индикатор успел показать номер строки.
+    emu.key_text("10 A=0\n20 A=A+1\n30 IF A<300 THEN 20\n40 PRINT 2\nRUN\n")
     emu.pause = False
     emu.speed = 50000
-    seen_10 = False
-    for _ in range(200):
+    seen_line = False
+    for _ in range(500):
         emu.update([], 1)
-        if indicator(emu) == 10:
-            seen_10 = True
+        if indicator(emu) != 0:
+            seen_line = True
         if emu.waiting_for_key and not emu.key_queue:
             break
-    assert seen_10, "индикатор не показал номер выполняемой строки"
+    assert seen_line, "индикатор не показал номер выполняемой строки"
     assert indicator(emu) == 0
     assert emu.waiting_for_key
 

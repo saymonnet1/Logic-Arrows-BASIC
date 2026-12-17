@@ -754,6 +754,28 @@ rli_high:
 rli_done:
   jmp do_return
 
+; Прочитать только номер строки из банка key_char в expr_acc.
+read_line_number:
+  ldi a, 0x80
+  st a, bank_addr
+  ld a, key_char
+  ldi b, bank_read_stub
+  ldi c, rln_low
+  jmp do_call
+rln_low:
+  ld a, bank_val
+  st a, expr_acc
+  ldi a, 0x81
+  st a, bank_addr
+  ld a, key_char
+  ldi b, bank_read_stub
+  ldi c, rln_high
+  jmp do_call
+rln_high:
+  ld a, bank_val
+  st a, expr_acc+1
+  jmp do_return
+
 .bank BASIC_BANK_15
 ; Поиск строки с номером line_no. Если её нет, ищется первый свободный банк.
 ; Результат: line_bank — найденный банк (0 — нет), expr_tmp=1 — совпадение,
@@ -887,6 +909,27 @@ pl_after:
   st a, bank_addr
   jmp pl_loop
 
+; Удалить текущую строку, обнулив её длину.
+program_delete_line:
+  ldi a, 0x82
+  st a, bank_addr
+  clr a
+  st a, bank_val
+  ld a, line_bank
+  ldi b, bank_write_stub
+  ldi c, pd_after
+  jmp do_call
+pd_after:
+  ld a, free_bytes
+  ldi b, 0x80
+  add a, b
+  st a, free_bytes
+  ld a, free_bytes+1
+  ldi b, 0
+  adc a, b
+  st a, free_bytes+1
+  jmp do_return
+
 .bank BASIC_BANK_18
 ; Временные данные записи/удаления строки.
 ps_header db 0,0,0
@@ -908,7 +951,7 @@ ps_hloop:
   ldi b, 3
   cmp a, b
   jc ps_hwrite
-  jmp ps_text_start
+  jmp ps_type_clear
 ps_hwrite:
   ldi b, 0x80
   add a, b
@@ -927,6 +970,16 @@ ps_hnext:
   inc a
   st a, ps_idx
   jmp ps_hloop
+ps_type_clear:
+  ldi a, 0xFD
+  st a, bank_addr
+  clr a
+  st a, bank_val
+  ld a, line_bank
+  ldi b, bank_write_stub
+  ldi c, ps_type_done
+  jmp do_call
+ps_type_done:
 ps_text_start:
   ldi a, 0x83
   st a, bank_addr
@@ -958,25 +1011,90 @@ ps_tnext:
   jmp ps_tloop
 
 .bank BASIC_BANK_19
-; Удалить текущую строку, обнулив её длину.
-program_delete_line:
-  ldi a, 0x82
-  st a, bank_addr
-  clr a
-  st a, bank_val
-  ld a, line_bank
-  ldi b, bank_write_stub
-  ldi c, pd_after
-  jmp do_call
-pd_after:
-  ld a, free_bytes
-  ldi b, 0x80
+; Быстрый кэш переходов «номер строки → банк следующей строки».
+; 8 записей по 4 байта: номер-порог (2), банк (1), резерв (1).
+; Признак пустой записи — старший байт ключа 0xFF.
+fnc_cache db 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0
+fnc_key_low db 0
+fnc_key_high db 0
+
+; Очистить кэш перед RUN или LIST.
+fn_cache_clear:
+  ldi a, fnc_cache+1
+  ldi c, 4
+fnc_clear_loop:
+  ldi d, 0xFF
+  st d, a
+  ldi b, 4
   add a, b
-  st a, free_bytes
-  ld a, free_bytes+1
-  ldi b, 0
-  adc a, b
-  st a, free_bytes+1
+  dec c
+  jnz fnc_clear_loop
+  jmp do_return
+
+; Найти следующую строку, используя кэш; при промахе — полный поиск.
+find_next_line_cached:
+  ld a, line_no
+  ldi b, 3
+  and a, b
+  shl a
+  shl a
+  ldi b, fnc_cache
+  add b, a
+  ; Проверить ключ записи.
+  ld a, b
+  ld c, line_no
+  cmp a, c
+  jnz fnc_miss
+  inc b
+  ld a, b
+  ld c, line_no+1
+  cmp a, c
+  jnz fnc_miss
+  ; Попадание: B указывает на банк следующей строки.
+  inc b
+  ld a, b
+  st a, line_bank
+  test a
+  jz fnc_done
+  st a, key_char
+  ldi a, 14
+  ldi b, read_line_number
+  ldi c, fnc_after_read
+  jmp do_call
+fnc_after_read:
+  ld a, expr_acc
+  st a, line_no
+  ld a, expr_acc+1
+  st a, line_no+1
+fnc_done:
+  jmp do_return
+
+fnc_miss:
+  ld a, line_no
+  st a, fnc_key_low
+  ld a, line_no+1
+  st a, fnc_key_high
+  ldi a, 13
+  ldi b, find_next_line
+  ldi c, fnc_after_scan
+  jmp do_call
+fnc_after_scan:
+  ; Восстановить адрес записи по сохранённому ключу.
+  ld a, fnc_key_low
+  ldi b, 3
+  and a, b
+  shl a
+  shl a
+  ldi b, fnc_cache
+  add b, a
+  ld a, fnc_key_low
+  st a, b
+  inc b
+  ld a, fnc_key_high
+  st a, b
+  inc b
+  ld a, line_bank
+  st a, b
   jmp do_return
 
 .bank BASIC_BANK_20
@@ -1189,46 +1307,74 @@ md_done:
   jmp do_return
 
 .bank BASIC_BANK_24
+dq_rem db 0,0
 dq_quot db 0,0
+dq_count db 0
 
 ; Беззнаковое деление expr_tmp / expr_acc (делитель не равен нулю).
+; Восстановительное двоичное деление: (степень:остаток) = (остаток:делимое)
+; сдвигается как 32-битное значение, 16 шагов.
 div_u16:
-  clr a
+  ld a, expr_tmp
   st a, dq_quot
+  ld a, expr_tmp+1
   st a, dq_quot+1
+  clr a
+  st a, dq_rem
+  st a, dq_rem+1
+  ldi a, 16
+  st a, dq_count
 dq_loop:
-  ld a, expr_tmp+1
-  ld b, expr_acc+1
-  cmp a, b
-  jc dq_done
-  jnz dq_sub
-  ld a, expr_tmp
-  ld b, expr_acc
-  cmp a, b
-  jc dq_done
-dq_sub:
-  ld a, expr_tmp
-  ld b, expr_acc
-  sub a, b
-  st a, expr_tmp
-  ld a, expr_tmp+1
-  ld b, expr_acc+1
-  sbb a, b
-  st a, expr_tmp+1
+  ; (dq_rem:dq_quot) <<= 1
   ld a, dq_quot
-  ldi b, 1
-  add a, b
+  shl a
   st a, dq_quot
   ld a, dq_quot+1
-  ldi b, 0
-  adc a, b
+  rcl a
   st a, dq_quot+1
-  jmp dq_loop
-dq_done:
+  ld a, dq_rem
+  rcl a
+  st a, dq_rem
+  ld a, dq_rem+1
+  rcl a
+  st a, dq_rem+1
+  ; if rem >= divisor: rem -= divisor; quotient |= 1
+  ld a, dq_rem+1
+  ld b, expr_acc+1
+  cmp a, b
+  jc dq_next
+  jnz dq_sub
+  ld a, dq_rem
+  ld b, expr_acc
+  cmp a, b
+  jc dq_next
+dq_sub:
+  ld a, dq_rem
+  ld b, expr_acc
+  sub a, b
+  st a, dq_rem
+  ld a, dq_rem+1
+  ld b, expr_acc+1
+  sbb a, b
+  st a, dq_rem+1
+  ld a, dq_quot
+  ldi b, 1
+  or a, b
+  st a, dq_quot
+dq_next:
+  ld a, dq_count
+  dec a
+  st a, dq_count
+  jnz dq_loop
   ld a, dq_quot
   st a, expr_acc
   ld a, dq_quot+1
   st a, expr_acc+1
+  ; Остаток остаётся в expr_tmp: им пользуется печать чисел.
+  ld a, dq_rem
+  st a, expr_tmp
+  ld a, dq_rem+1
+  st a, expr_tmp+1
   jmp do_return
 
 .bank BASIC_BANK_25
@@ -1386,11 +1532,16 @@ pt_done:
 
 .bank BASIC_BANK_27
 pn_value db 0
+pn_first db 0
 
+; Разобрать целое число. Первая цифра не требует умножения на 10.
+; Остальные шаги используют x*10 = x*2 + x*8 вместо общего умножения.
 parse_number:
   clr a
   st a, expr_acc
   st a, expr_acc+1
+  ldi a, 1
+  st a, pn_first
 pn_loop:
   ld a, parse_pos
   ld b, line_len
@@ -1410,15 +1561,47 @@ pn_have:
   jc pn_digit
   jmp do_return
 pn_digit:
-  ldi a, 10
-  st a, expr_tmp
+  ld a, pn_first
+  test a
+  jz pn_accum
+  ld a, pn_value
+  st a, expr_acc
   clr a
+  st a, pn_first
+  jmp pn_advance
+pn_accum:
+  ; expr_acc = x*2
+  ld a, expr_acc
+  shl a
+  st a, expr_acc
+  ld a, expr_acc+1
+  rcl a
+  st a, expr_acc+1
+  ; expr_tmp = x*2; затем два сдвига дают x*8
+  ld a, expr_acc
+  st a, expr_tmp
+  ld a, expr_acc+1
   st a, expr_tmp+1
-  ldi a, 21
-  ldi b, math_mul
-  ldi c, pn_after_mul
-  jmp do_call
-pn_after_mul:
+  ldi c, 2
+pn_shift2:
+  ld a, expr_tmp
+  shl a
+  st a, expr_tmp
+  ld a, expr_tmp+1
+  rcl a
+  st a, expr_tmp+1
+  dec c
+  jnz pn_shift2
+  ; expr_acc = x*2 + x*8
+  ld a, expr_acc
+  ld b, expr_tmp
+  add a, b
+  st a, expr_acc
+  ld a, expr_acc+1
+  ld b, expr_tmp+1
+  adc a, b
+  st a, expr_acc+1
+  ; + digit
   ld a, expr_acc
   ld b, pn_value
   add a, b
@@ -1427,6 +1610,7 @@ pn_after_mul:
   ldi b, 0
   adc a, b
   st a, expr_acc+1
+pn_advance:
   ld a, parse_pos
   inc a
   st a, parse_pos
@@ -1971,12 +2155,12 @@ ex_after_try:
   jz ex_d
   ldi a, 60
   ldi b, dispatch_command
-  ldi c, ex_done
+  ldi c, ex_command_done
   jmp do_call
 ex_cls:
   ldi a, 72
   ldi b, cls_command
-  ldi c, ex_done
+  ldi c, ex_command_done
   jmp do_call
 ex_d:
   ld a, parse_pos
@@ -2005,17 +2189,20 @@ exd_dim:
   st a, parse_pos
   ldi a, 90
   ldi b, dim_command
-  ldi c, ex_done
+  ldi c, ex_command_done
   jmp do_call
 exd_data:
   ld a, parse_pos
   ldi b, 4
   add a, b
   st a, parse_pos
-  jmp ex_done
+  jmp ex_command_done
 exd_error:
   ldi a, 1
   st a, error
+ex_command_done:
+  clr a
+  st a, op_char
 ex_done:
   jmp do_return
 
@@ -2043,6 +2230,16 @@ rp_after_for_clear:
   ldi c, rp_after_read_reset
   jmp do_call
 rp_after_read_reset:
+  ldi a, 19
+  ldi b, fn_cache_clear
+  ldi c, rp_after_cache_clear
+  jmp do_call
+rp_after_cache_clear:
+  ldi a, 47
+  ldi b, run_line_cache_clear
+  ldi c, rp_after_line_cache_clear
+  jmp do_call
+rp_after_line_cache_clear:
 rp_loop:
   ldi a, 47
   ldi b, run_one_line
@@ -2338,7 +2535,7 @@ plc_after_find_del:
   ld a, expr_tmp
   test a
   jz plc_done
-  ldi a, 19
+  ldi a, 17
   ldi b, program_delete_line
   ldi c, plc_done
   jmp do_call
@@ -2354,14 +2551,19 @@ list_program:
   ldi c, lp_start
   jmp do_call
 lp_start:
+  ldi a, 19
+  ldi b, fn_cache_clear
+  ldi c, lp_after_cache_clear
+  jmp do_call
+lp_after_cache_clear:
   ldi a, 1
   st a, lp_first
   clr a
   st a, line_no
   st a, line_no+1
 lp_loop:
-  ldi a, 13
-  ldi b, find_next_line
+  ldi a, 19
+  ldi b, find_next_line_cached
   ldi c, lp_after_find
   jmp do_call
 lp_after_find:
@@ -2497,54 +2699,148 @@ ac_after_write:
 
 .bank BASIC_BANK_46
 ; Подготовить строку программы: пропустить номер и пробелы после него.
+; Номер строки уже известен из заголовка, поэтому значение здесь не считается.
 program_line_prefix:
   clr a
   st a, parse_pos
-  ldi a, 29
-  ldi b, skip_spaces
-  ldi c, plp_after_skip1
-  jmp do_call
-plp_after_skip1:
-  ldi a, 27
-  ldi b, parse_number
-  ldi c, plp_after_num
-  jmp do_call
-plp_after_num:
-  ldi a, 29
-  ldi b, skip_spaces
-  ldi c, plp_done
-  jmp do_call
+plp_skip1:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc plp_chk
+  jmp do_return
+plp_chk:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 32
+  cmp a, b
+  jnz plp_digits
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp plp_skip1
+plp_digits:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc plp_digit
+  jmp do_return
+plp_digit:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, "0"
+  sub a, b
+  ldi b, 10
+  cmp a, b
+  jc plp_inc
+  jmp plp_skip2
+plp_inc:
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp plp_digits
+plp_skip2:
+  ld a, parse_pos
+  ld b, line_len
+  cmp a, b
+  jc plp_sp
+  jmp do_return
+plp_sp:
+  ld a, parse_pos
+  ldi b, line_buf
+  add b, a
+  ld a, b
+  ldi b, 32
+  cmp a, b
+  jnz plp_done
+  ld a, parse_pos
+  inc a
+  st a, parse_pos
+  jmp plp_skip2
 plp_done:
   jmp do_return
 
 .bank BASIC_BANK_47
+rou_loaded_bank db 0
+rou_loaded_pos db 0
+
+; Сбросить кэш последней загруженной строки перед RUN.
+run_line_cache_clear:
+  clr a
+  st a, rou_loaded_bank
+  st a, rou_loaded_pos
+  jmp do_return
+
 ; Найти, загрузить и выполнить одну строку программы.
 run_one_line:
-  ldi a, 13
-  ldi b, find_next_line
+  ldi a, 19
+  ldi b, find_next_line_cached
   ldi c, rou_after_find
   jmp do_call
 rou_after_find:
   ld a, line_bank
   test a
   jz rou_done
+  ldi a, 0xFD
+  st a, bank_addr
+  ld a, line_bank
+  ldi b, bank_read_stub
+  ldi c, rou_after_type
+  jmp do_call
+rou_after_type:
+  ld a, bank_val
+  test a
+  jnz rou_fast_next
+  ld a, line_bank
+  ld b, rou_loaded_bank
+  cmp a, b
+  jnz rou_need_load
+  ; Строка уже в line_buf; восстановить начало оператора.
+  ld a, rou_loaded_pos
+  st a, parse_pos
+  jmp rou_show_execute
+rou_need_load:
   ldi a, 17
   ldi b, program_load_line
   ldi c, rou_after_load
   jmp do_call
 rou_after_load:
-  ldi a, 14
-  ldi b, show_line
-  ldi c, rou_after_show
-  jmp do_call
-rou_after_show:
+  ld a, line_bank
+  st a, rou_loaded_bank
   ldi a, 46
   ldi b, program_line_prefix
   ldi c, rou_after_prefix
   jmp do_call
 rou_after_prefix:
+  ld a, parse_pos
+  st a, rou_loaded_pos
+rou_show_execute:
+  ld a, line_no
+  st a, 0x3A
+  ld a, line_no+1
+  st a, 0x3B
   ldi a, 37
   ldi b, execute_statement
+  ldi c, rou_after_execute
+  jmp do_call
+rou_after_execute:
+  ld a, op_char
+  test a
+  jnz rou_done
+  clr a
+  st a, rou_loaded_bank
+  jmp rou_done
+rou_fast_next:
+  ld a, line_no
+  st a, 0x3A
+  ld a, line_no+1
+  st a, 0x3B
+  ldi a, 77
+  ldi b, next_statement_fast
   ldi c, rou_done
   jmp do_call
 rou_done:
@@ -4298,6 +4594,19 @@ f2_done:
 nx_line db 0,0
 ; NEXT: взять верхний цикл и либо продолжить, либо закрыть его.
 next_statement:
+  ld a, running
+  test a
+  jz next_statement_fast
+  ldi a, 0xFD
+  st a, bank_addr
+  ldi a, 1
+  st a, bank_val
+  ld a, line_bank
+  ldi b, bank_write_stub
+  ldi c, nx_after_mark
+  jmp do_call
+nx_after_mark:
+next_statement_fast:
   ld a, parse_pos
   ldi b, 4
   add a, b
@@ -4414,8 +4723,8 @@ find_matching_next:
   ldi a, 1
   st a, ms_depth
 ms_loop:
-  ldi a, 13
-  ldi b, find_next_line
+  ldi a, 19
+  ldi b, find_next_line_cached
   ldi c, ms_after_find
   jmp do_call
 ms_after_find:
@@ -6358,8 +6667,8 @@ rv_done:
 ; Найти следующую строку DATA (line_no уже задан как порог).
 find_next_data_line:
 fnd_loop:
-  ldi a, 13
-  ldi b, find_next_line
+  ldi a, 19
+  ldi b, find_next_line_cached
   ldi c, fnd_after_find
   jmp do_call
 fnd_after_find:

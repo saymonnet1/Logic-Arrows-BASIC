@@ -22,6 +22,16 @@ rp_after_for_clear:
   ldi c, rp_after_read_reset
   jmp do_call
 rp_after_read_reset:
+  ldi a, 19
+  ldi b, fn_cache_clear
+  ldi c, rp_after_cache_clear
+  jmp do_call
+rp_after_cache_clear:
+  ldi a, 47
+  ldi b, run_line_cache_clear
+  ldi c, rp_after_line_cache_clear
+  jmp do_call
+rp_after_line_cache_clear:
 rp_loop:
   ldi a, 47
   ldi b, run_one_line

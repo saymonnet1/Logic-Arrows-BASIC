@@ -41,3 +41,25 @@ rli_high:
   st a, expr_acc+1
 rli_done:
   jmp do_return
+
+; Прочитать только номер строки из банка key_char в expr_acc.
+read_line_number:
+  ldi a, 0x80
+  st a, bank_addr
+  ld a, key_char
+  ldi b, bank_read_stub
+  ldi c, rln_low
+  jmp do_call
+rln_low:
+  ld a, bank_val
+  st a, expr_acc
+  ldi a, 0x81
+  st a, bank_addr
+  ld a, key_char
+  ldi b, bank_read_stub
+  ldi c, rln_high
+  jmp do_call
+rln_high:
+  ld a, bank_val
+  st a, expr_acc+1
+  jmp do_return

@@ -5,8 +5,8 @@ find_matching_next:
   ldi a, 1
   st a, ms_depth
 ms_loop:
-  ldi a, 13
-  ldi b, find_next_line
+  ldi a, 19
+  ldi b, find_next_line_cached
   ldi c, ms_after_find
   jmp do_call
 ms_after_find:

@@ -2,8 +2,8 @@
 ; Найти следующую строку DATA (line_no уже задан как порог).
 find_next_data_line:
 fnd_loop:
-  ldi a, 13
-  ldi b, find_next_line
+  ldi a, 19
+  ldi b, find_next_line_cached
   ldi c, fnd_after_find
   jmp do_call
 fnd_after_find:

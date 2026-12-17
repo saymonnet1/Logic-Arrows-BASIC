@@ -24,7 +24,7 @@ MODULES = [
     "bank16_program_clear.asm",
     "bank17_program_load.asm",
     "bank18_program_store.asm",
-    "bank19_program_delete.asm",
+    "bank19_line_cache.asm",
     "bank20_math.asm",
     "bank21_mul.asm",
     "bank22_mul_core.asm",

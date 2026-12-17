@@ -19,7 +19,7 @@ ps_hloop:
   ldi b, 3
   cmp a, b
   jc ps_hwrite
-  jmp ps_text_start
+  jmp ps_type_clear
 ps_hwrite:
   ldi b, 0x80
   add a, b
@@ -38,6 +38,16 @@ ps_hnext:
   inc a
   st a, ps_idx
   jmp ps_hloop
+ps_type_clear:
+  ldi a, 0xFD
+  st a, bank_addr
+  clr a
+  st a, bank_val
+  ld a, line_bank
+  ldi b, bank_write_stub
+  ldi c, ps_type_done
+  jmp do_call
+ps_type_done:
 ps_text_start:
   ldi a, 0x83
   st a, bank_addr
