@@ -165,6 +165,14 @@ def test_errors():
     assert indicator(emu) == 0
 
 
+
+def test_form_feed_cursor():
+    emu = make_emu()
+    send_line(emu, 'PRINT "HELLO";')
+    assert rows(emu)[0] == "OK F=15744  ", rows(emu)
+    assert rows(emu)[1] == "HELLO       ", rows(emu)
+
+
 def test_line_indicator():
     emu = headless_test.HarnessEmulator(version=1)
     emu.filename = os.path.join(ROOT, "basic.asm")
@@ -191,6 +199,7 @@ def main():
     test_direct_commands()
     test_program_and_list()
     test_errors()
+    test_form_feed_cursor()
     test_line_indicator()
     print("этап 1: OK")
 

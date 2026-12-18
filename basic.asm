@@ -146,6 +146,8 @@ main_after_key:
 draw_screen:
   ldi a, 0x0C
   st a, 0x3C
+  ldi a, 0x0D
+  st a, 0x3C
   ldi a, 4
   ldi b, print_status
   ldi c, ds_status
