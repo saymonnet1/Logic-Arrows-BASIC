@@ -205,6 +205,11 @@ python3 dev/bench.py /путь/к/старому/basic.asm
 - строка ввода ограничена 48 символами; свободная память считается по
   целым 128-байтовым слотам.
 
+## Открытие `.arrows` в игре
+
+Файл `.arrows` можно открыть в игре при помощи плагина
+[Logic-Arrows-Saver](https://github.com/saymonnet1/Logic-Arrows-Saver?tab=readme-ov-file).
+
 ## Файлы
 
 - `basic.asm` — локальная сборка для внешнего Python-эмулятора;
